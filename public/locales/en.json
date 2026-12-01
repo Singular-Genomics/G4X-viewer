@@ -308,8 +308,10 @@
     "polygonsImportedSuccessfully": "ROIs imported successfully!",
     "polygonsImportFailed": "Failed to import ROIs. Please check the file format.",
     "processingPolygonImport": "Processing ROI import...",
+    "reloadPage": "Reload this page",
     "screenshotError": "Screenshot capture failed: {{message}}",
-    "screenshotTooltip": "Screenshot (S)"
+    "screenshotTooltip": "Screenshot (S)",
+    "webglContextLost": "Something went wrong displaying the image. Try closing other tabs, then reload."
   },
   "viewSettings": {
     "brightfieldLayer": "Brightfield Layer",
