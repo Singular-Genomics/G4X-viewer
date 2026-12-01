@@ -311,7 +311,7 @@
     "reloadPage": "Reload this page",
     "screenshotError": "Screenshot capture failed: {{message}}",
     "screenshotTooltip": "Screenshot (S)",
-    "webglContextLost": "The image viewer lost its graphics context and could not recover."
+    "webglContextLost": "Something went wrong displaying the image. Try closing other tabs, then reload."
   },
   "viewSettings": {
     "brightfieldLayer": "Brightfield Layer",
