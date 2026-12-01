@@ -3,7 +3,7 @@ import { useChannelsStore } from '../../stores/ChannelsStore/ChannelsStore';
 import { useShallow } from 'zustand/react/shallow';
 import { DEFAULT_OVERVIEW, DEFAULT_OVERVIEW_MOBILE, FILL_PIXEL_VALUE } from '../../shared/constants';
 import { useViewerStore } from '../../stores/ViewerStore/ViewerStore';
-import { Box, useMediaQuery, useTheme } from '@mui/material';
+import { Box, Button, Typography, useMediaQuery, useTheme, type Theme } from '@mui/material';
 import {
   useCellSegmentationLayer,
   useTranscriptLayer,
@@ -12,9 +12,9 @@ import {
   usePolygonDrawingLayer,
   usePolygonTextLayer
 } from './PictureInPictureViewerAdapter.hooks';
-import { useEffect, useRef, type MouseEvent, type PointerEvent } from 'react';
+import { useEffect, useRef, useState, type MouseEvent, type PointerEvent } from 'react';
 import { Tooltip } from '../Tooltip';
-import { debounce } from 'lodash';
+import { useTooltipStore } from '../../stores/TooltipStore';
 import { useBrightfieldImagesStore } from '../../stores/BrightfieldImagesStore';
 import { useSnackbar } from 'notistack';
 import { PolygonDrawingMenu } from '../PolygonDrawingMenu';
@@ -25,9 +25,14 @@ import { VIEWER_LOADING_TYPES } from '../../stores/ViewerStore';
 import { PictureInPictureViewerAdapterProps } from './PictureInPictureViewerAdapter.types';
 import { drawScaleBarOnCanvas } from '../ScaleBar/utils';
 import { DrawPolygonMode } from '@deck.gl-community/editable-layers';
+import type { Device } from '@luma.gl/core';
+
+// Stop remounting after this many context losses to avoid a recovery loop
+const MAX_CONTEXT_LOSS_RECOVERIES = 3;
 
 export const PictureInPictureViewerAdapter = ({ isViewerActive = true }: PictureInPictureViewerAdapterProps) => {
   const theme = useTheme();
+  const sx = styles(theme);
   const isDesktop = useMediaQuery(theme.breakpoints.up('md'));
   const getLoader = useChannelsStore((store) => store.getLoader);
   const [brightfieldImageSource] = useBrightfieldImagesStore(useShallow((store) => [store.brightfieldImageSource]));
@@ -41,8 +46,11 @@ export const PictureInPictureViewerAdapter = ({ isViewerActive = true }: Picture
   const polygonTextLayer = usePolygonTextLayer();
   const deckGLRef = useRef<any>(null);
   const { enqueueSnackbar } = useSnackbar();
-
-  const debouncedUpdateRef = useRef<any>(null);
+  // Remount viewer on WebGL context loss
+  const [deckKey, setDeckKey] = useState(0);
+  // Browser refused a new WebGL context (Chrome blocks it after repeated GPU resets)
+  const [isDeviceCreationFailed, setIsDeviceCreationFailed] = useState(false);
+  const isContextLossUnrecoverable = deckKey > MAX_CONTEXT_LOSS_RECOVERIES || isDeviceCreationFailed;
 
   useEffect(
     () =>
@@ -111,24 +119,12 @@ export const PictureInPictureViewerAdapter = ({ isViewerActive = true }: Picture
     event.preventDefault();
   };
 
-  useEffect(() => {
-    debouncedUpdateRef.current = debounce(
-      (zoom: number) => {
-        const z = Math.min(Math.max(Math.round(-zoom), 0), loader.length - 1);
-        useViewerStore.setState({
-          pyramidResolution: z
-        });
-      },
-      250,
-      { trailing: true }
-    );
-
-    return () => {
-      if (debouncedUpdateRef.current) {
-        debouncedUpdateRef.current.cancel();
-      }
-    };
-  }, [loader.length]);
+  // Deck.gl doesn't emit hover "out" when leaving the canvas
+  const handlePointerOut = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.target === deckGLRef.current?.deck?.canvas) {
+      useTooltipStore.setState({ object: undefined });
+    }
+  };
 
   useEffect(() => {
     if (containerSize.width && containerSize.height && loader[0]?.shape?.length) {
@@ -196,6 +192,17 @@ export const PictureInPictureViewerAdapter = ({ isViewerActive = true }: Picture
   const deckProps = {
     layers: [cellMasksLayer, transcriptLayer],
     ref: deckGLRef,
+    onDeviceInitialized: (device: Device) => {
+      device.lost.then(() => {
+        // Ignore stale canvases
+        if (deckGLRef.current?.deck?.device === device) setDeckKey((key) => key + 1);
+      });
+    },
+    onError: (error: Error) => {
+      console.error(error);
+      // No device means WebGL context creation failed
+      if (deckGLRef.current?.deck && !deckGLRef.current.deck.device) setIsDeviceCreationFailed(true);
+    },
     glOptions: {
       preserveDrawingBuffer: true
     },
@@ -216,19 +223,37 @@ export const PictureInPictureViewerAdapter = ({ isViewerActive = true }: Picture
     deckProps.layers.push(polygonTextLayer as any);
   }
 
+  if (isContextLossUnrecoverable) {
+    return (
+      <Box sx={sx.contextLostContainer}>
+        <Typography sx={sx.contextLostText}>{t('viewer.webglContextLost')}</Typography>
+        <Button
+          variant="contained"
+          onClick={() => window.location.reload()}
+          sx={sx.reloadButton}
+        >
+          {t('viewer.reloadPage')}
+        </Button>
+      </Box>
+    );
+  }
+
   return (
     <Box
       sx={sx.viewerContainer}
       ref={containerRef}
       onPointerDownCapture={handlePointerDownCapture}
+      onPointerOut={handlePointerOut}
       onContextMenu={handleContextMenu}
     >
       {containerSize.width && containerSize.height && viewState && loader[0]?.shape?.length && (
         <>
           <PictureInPictureViewer
+            key={deckKey}
             contrastLimits={contrastLimits}
             colors={colors}
             channelsVisible={visibleChannels}
+            overviewChannelsVisible={channelsVisible}
             loader={loader}
             selections={selections}
             overview={isDesktop ? DEFAULT_OVERVIEW : DEFAULT_OVERVIEW_MOBILE}
@@ -247,11 +272,6 @@ export const PictureInPictureViewerAdapter = ({ isViewerActive = true }: Picture
               useViewerStore.setState({
                 viewState: { ...newViewState, id: viewId }
               });
-
-              // Update the pyramidResolution with debounce
-              if (debouncedUpdateRef.current) {
-                debouncedUpdateRef.current((newViewState as any).zoom);
-              }
             }}
             hoverHooks={
               {
@@ -285,10 +305,33 @@ export const PictureInPictureViewerAdapter = ({ isViewerActive = true }: Picture
   );
 };
 
-const sx = {
+const styles = (theme: Theme) => ({
   viewerContainer: {
     position: 'relative',
     width: '100%',
     height: '100%'
+  },
+  contextLostContainer: {
+    width: '100%',
+    height: '100%',
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: '16px',
+    padding: '16px',
+    boxSizing: 'border-box',
+    textAlign: 'center'
+  },
+  contextLostText: {
+    color: theme.palette.gx.lightGrey[900],
+    fontSize: '16px'
+  },
+  reloadButton: {
+    background: theme.palette.gx.gradients.brand(),
+    fontWeight: 600,
+    '&:hover': {
+      boxShadow: `0px 4px 24px ${theme.palette.gx.primary.black}`
+    }
   }
-};
+});
