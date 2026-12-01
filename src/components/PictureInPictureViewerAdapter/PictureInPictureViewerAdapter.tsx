@@ -3,7 +3,7 @@ import { useChannelsStore } from '../../stores/ChannelsStore/ChannelsStore';
 import { useShallow } from 'zustand/react/shallow';
 import { DEFAULT_OVERVIEW, DEFAULT_OVERVIEW_MOBILE, FILL_PIXEL_VALUE } from '../../shared/constants';
 import { useViewerStore } from '../../stores/ViewerStore/ViewerStore';
-import { Box, useMediaQuery, useTheme } from '@mui/material';
+import { Box, Button, Typography, useMediaQuery, useTheme, type Theme } from '@mui/material';
 import {
   useCellSegmentationLayer,
   useTranscriptLayer,
@@ -28,8 +28,12 @@ import { drawScaleBarOnCanvas } from '../ScaleBar/utils';
 import { DrawPolygonMode } from '@deck.gl-community/editable-layers';
 import type { Device } from '@luma.gl/core';
 
+// Stop remounting after this many context losses to avoid a recovery loop
+const MAX_CONTEXT_LOSS_RECOVERIES = 3;
+
 export const PictureInPictureViewerAdapter = ({ isViewerActive = true }: PictureInPictureViewerAdapterProps) => {
   const theme = useTheme();
+  const sx = styles(theme);
   const isDesktop = useMediaQuery(theme.breakpoints.up('md'));
   const getLoader = useChannelsStore((store) => store.getLoader);
   const [brightfieldImageSource] = useBrightfieldImagesStore(useShallow((store) => [store.brightfieldImageSource]));
@@ -45,6 +49,9 @@ export const PictureInPictureViewerAdapter = ({ isViewerActive = true }: Picture
   const { enqueueSnackbar } = useSnackbar();
   // Remount viewer on WebGL context loss
   const [deckKey, setDeckKey] = useState(0);
+  // Browser refused a new WebGL context (Chrome blocks it after repeated GPU resets)
+  const [isDeviceCreationFailed, setIsDeviceCreationFailed] = useState(false);
+  const isContextLossUnrecoverable = deckKey > MAX_CONTEXT_LOSS_RECOVERIES || isDeviceCreationFailed;
 
   const debouncedUpdateRef = useRef<any>(null);
 
@@ -213,6 +220,11 @@ export const PictureInPictureViewerAdapter = ({ isViewerActive = true }: Picture
         if (deckGLRef.current?.deck?.device === device) setDeckKey((key) => key + 1);
       });
     },
+    onError: (error: Error) => {
+      console.error(error);
+      // No device means WebGL context creation failed
+      if (deckGLRef.current?.deck && !deckGLRef.current.deck.device) setIsDeviceCreationFailed(true);
+    },
     glOptions: {
       preserveDrawingBuffer: true
     },
@@ -231,6 +243,21 @@ export const PictureInPictureViewerAdapter = ({ isViewerActive = true }: Picture
 
   if (polygonTextLayer) {
     deckProps.layers.push(polygonTextLayer as any);
+  }
+
+  if (isContextLossUnrecoverable) {
+    return (
+      <Box sx={sx.contextLostContainer}>
+        <Typography sx={sx.contextLostText}>{t('viewer.webglContextLost')}</Typography>
+        <Button
+          variant="contained"
+          onClick={() => window.location.reload()}
+          sx={sx.reloadButton}
+        >
+          {t('viewer.reloadPage')}
+        </Button>
+      </Box>
+    );
   }
 
   return (
@@ -305,10 +332,33 @@ export const PictureInPictureViewerAdapter = ({ isViewerActive = true }: Picture
   );
 };
 
-const sx = {
+const styles = (theme: Theme) => ({
   viewerContainer: {
     position: 'relative',
     width: '100%',
     height: '100%'
+  },
+  contextLostContainer: {
+    width: '100%',
+    height: '100%',
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: '16px',
+    padding: '16px',
+    boxSizing: 'border-box',
+    textAlign: 'center'
+  },
+  contextLostText: {
+    color: theme.palette.gx.lightGrey[900],
+    fontSize: '16px'
+  },
+  reloadButton: {
+    background: theme.palette.gx.gradients.brand(),
+    fontWeight: 600,
+    '&:hover': {
+      boxShadow: `0px 4px 24px ${theme.palette.gx.primary.black}`
+    }
   }
-};
+});
