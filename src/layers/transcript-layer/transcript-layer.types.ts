@@ -12,6 +12,13 @@ export type SingleTileLayerProps = CompositeLayerProps & {
   showDiscardedPoints: boolean;
   disabledTiledView: boolean;
   parsedColorMap: Record<string, number[]>;
+  transcriptLevels: number;
+  imageTileInfo: ImageTileInfo | null;
+};
+
+export type ImageTileInfo = {
+  level: number;
+  tileWorldSize: number;
 };
 
 export type LayerDataItem = {
@@ -35,6 +42,7 @@ export type TranscriptLayerProps = CompositeLayerProps & {
   overrideLayers: boolean;
   maxVisibleLayers: number;
   colormap: ColorMapEntry[];
+  imageTileInfo?: ImageTileInfo | null;
   onHover?: (pikingInfo: PickingInfo) => void;
   onLoadingStateChange?: (isLoading: boolean) => void;
 };

@@ -1,12 +1,14 @@
 import { AdditiveColormapExtension, DETAIL_VIEW_ID, getDefaultInitialViewState, LensExtension } from '@hms-dbmi/viv';
 import { useChannelsStore } from '../../stores/ChannelsStore/ChannelsStore';
 import { useShallow } from 'zustand/react/shallow';
-import { DEFAULT_OVERVIEW, DEFAULT_OVERVIEW_MOBILE, FILL_PIXEL_VALUE } from '../../shared/constants';
+import { DEFAULT_OVERVIEW, DEFAULT_OVERVIEW_MOBILE, DEV_TOOLS_ENABLED, FILL_PIXEL_VALUE } from '../../shared/constants';
+import { recordDeckMetrics } from '../../stores/DevToolsStore';
 import { useViewerStore } from '../../stores/ViewerStore/ViewerStore';
 import { Box, Button, Typography, useMediaQuery, useTheme, type Theme } from '@mui/material';
 import {
   useCellSegmentationLayer,
   useTranscriptLayer,
+  useImageTileGridLayer,
   useResizableContainer,
   useBrightfieldImageLayer,
   usePolygonDrawingLayer,
@@ -41,6 +43,7 @@ export const PictureInPictureViewerAdapter = ({ isViewerActive = true }: Picture
   const { containerRef, containerSize } = useResizableContainer();
   const cellMasksLayer = useCellSegmentationLayer();
   const transcriptLayer = useTranscriptLayer();
+  const imageTileGridLayer = useImageTileGridLayer();
   const brightfieldImageLayer = useBrightfieldImageLayer();
   const polygonDrawingLayer = usePolygonDrawingLayer();
   const polygonTextLayer = usePolygonTextLayer();
@@ -190,8 +193,9 @@ export const PictureInPictureViewerAdapter = ({ isViewerActive = true }: Picture
   };
 
   const deckProps = {
-    layers: [cellMasksLayer, transcriptLayer],
+    layers: [cellMasksLayer, transcriptLayer, imageTileGridLayer],
     ref: deckGLRef,
+    _onMetrics: DEV_TOOLS_ENABLED ? recordDeckMetrics : undefined,
     onDeviceInitialized: (device: Device) => {
       device.lost.then(() => {
         // Ignore stale canvases

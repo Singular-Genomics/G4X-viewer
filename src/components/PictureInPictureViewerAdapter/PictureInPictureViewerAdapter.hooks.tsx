@@ -1,5 +1,5 @@
 import { useShallow } from 'zustand/react/shallow';
-import { DETAIL_VIEW_ID, MultiscaleImageLayer } from '@hms-dbmi/viv';
+import { DETAIL_VIEW_ID, MultiscaleImageLayer, getImageSize } from '@hms-dbmi/viv';
 import { useZarrDataStore } from '../../stores/ZarrDataStore';
 import { useTranscriptLayerStore } from '../../stores/TranscriptLayerStore';
 import { getVivId } from '../../utils/utils';
@@ -25,7 +25,12 @@ import {
 import { useTranslation } from 'react-i18next';
 import { List, ListItem } from '@mui/material';
 import { useViewerStore } from '../../stores/ViewerStore';
-import { MAX_TRANSCRIPT_POINTS_LIMIT } from '../../shared/constants';
+import { DEV_TOOLS_ENABLED, MAX_TRANSCRIPT_POINTS_LIMIT } from '../../shared/constants';
+import { useDevToolsStore } from '../../stores/DevToolsStore';
+import { useChannelsStore } from '../../stores/ChannelsStore';
+import ImageTileGridLayer from '../../layers/image-tile-grid-layer/image-tile-grid-layer';
+import { ImageTileInfo } from '../../layers/transcript-layer/transcript-layer.types';
+import { usePyramidResolution } from '../../hooks/usePyramidResolution.hook';
 
 const updatePolygonProperties = <T,>(
   results: { polygon: PolygonFeature; result: T }[],
@@ -72,6 +77,21 @@ export const useResizableContainer = () => {
   };
 };
 
+const useDevImageTileInfo = (): ImageTileInfo | null => {
+  const showImageTileBoundaries = useDevToolsStore((store) => store.showImageTileBoundaries);
+  const getLoader = useChannelsStore((store) => store.getLoader);
+  const pyramidResolution = usePyramidResolution();
+  const loader = getLoader();
+
+  if (!showImageTileBoundaries || !loader?.[0]) {
+    return null;
+  }
+
+  return { level: pyramidResolution + 1, tileWorldSize: loader[0].tileSize * 2 ** pyramidResolution };
+};
+
+const useImageTileInfo = DEV_TOOLS_ENABLED ? useDevImageTileInfo : () => null;
+
 export const useTranscriptLayer = () => {
   const [layerConfig, colorMapConfig, zarrUrl, hasTranscriptsData, zarrStoreFactory] = useZarrDataStore(
     useShallow((store) => [
@@ -107,6 +127,8 @@ export const useTranscriptLayer = () => {
     ])
   );
 
+  const imageTileInfo = useImageTileInfo();
+
   if (!isTranscriptLayerOn || (!hasTranscriptsData && !zarrStoreFactory)) {
     return undefined;
   }
@@ -125,6 +147,7 @@ export const useTranscriptLayer = () => {
     overrideLayers: overrideLayers,
     maxVisibleLayers: maxVisibleLayers ?? layerConfig.layers,
     colormap: colorMapConfig,
+    imageTileInfo,
     onLoadingStateChange: (isLoading) => useViewerStore.getState().setIsTranscriptTilesLoading(isLoading),
     onHover: (pickingInfo) =>
       useTooltipStore.setState({
@@ -136,6 +159,37 @@ export const useTranscriptLayer = () => {
 
   return metadataLayer;
 };
+
+const useDevImageTileGridLayer = () => {
+  const showImageTileBoundaries = useDevToolsStore((store) => store.showImageTileBoundaries);
+  const getLoader = useChannelsStore((store) => store.getLoader);
+  const loader = getLoader();
+  const [hasTranscriptsData, zarrStoreFactory] = useZarrDataStore(
+    useShallow((store) => [store.hasTranscriptsData, store.zarrStoreFactory])
+  );
+  const [isTranscriptLayerOn, showTilesData] = useTranscriptLayerStore(
+    useShallow((store) => [store.isTranscriptLayerOn, store.showTilesData])
+  );
+  const areTranscriptLabelsShown = isTranscriptLayerOn && showTilesData && (!!hasTranscriptsData || !!zarrStoreFactory);
+
+  if (!showImageTileBoundaries || !loader?.[0]) {
+    return undefined;
+  }
+
+  const { width, height } = getImageSize(loader[0]);
+
+  return new ImageTileGridLayer({
+    id: `${getVivId(DETAIL_VIEW_ID)}-image-tile-grid-layer`,
+    imageWidth: width,
+    imageHeight: height,
+    tileSize: loader[0].tileSize,
+    pyramidLevels: loader.length,
+    showLabels: !areTranscriptLabelsShown
+  });
+};
+
+// Module-level so prod builds tree-shake it
+export const useImageTileGridLayer = DEV_TOOLS_ENABLED ? useDevImageTileGridLayer : () => undefined;
 
 export const useCellSegmentationLayer = () => {
   const [
