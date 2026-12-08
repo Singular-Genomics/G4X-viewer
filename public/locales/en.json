@@ -474,5 +474,58 @@
     "github": "GitHub",
     "email": "Email",
     "documentation": "Documentation"
+  },
+  "devTools": {
+    "tooltip": "Dev tools",
+    "title": "Dev tools",
+    "subtitle": "Debug options, not available on production",
+    "statsHud": "Stats HUD",
+    "imageTileBoundaries": "Image tile boundaries",
+    "transcriptTileBoundaries": "Transcript tile boundaries",
+    "hud": {
+      "fps": "FPS",
+      "jsHeap": "JS heap",
+      "zoom": "Zoom",
+      "center": "Center",
+      "imageLevel": "Image level",
+      "transcriptTiles": "Transcript tiles",
+      "transcriptTilesValue": "{{inFlight}} loading · {{loaded}} loaded · {{failed}} failed",
+      "avgTileLoad": "Avg tile load",
+      "lastTile": "Last tile",
+      "lastTileValue": "p{{z}} [{{x}}, {{y}}] · {{points}} pts · {{time}} ms",
+      "cells": "Cells loaded",
+      "requests": "Requests (5s)",
+      "requestsValue": "img {{images}} · tx {{transcripts}} · cells {{cells}} · other {{other}}",
+      "transferred": "Transferred (5s)"
+    },
+    "zarrValidation": {
+      "open": "Validate Zarr",
+      "running": "Validating Zarr...",
+      "title": "Zarr validation",
+      "description": "Checks structure and metadata of every group, array and transcript tile",
+      "start": "Start",
+      "cancel": "Cancel",
+      "copyReport": "Copy report",
+      "copied": "Copied",
+      "progress": "{{section}}: {{done}}/{{total}}",
+      "severities": {
+        "error_one": "{{count}} error",
+        "error_other": "{{count}} errors",
+        "warning_one": "{{count}} warning",
+        "warning_other": "{{count}} warnings",
+        "info_one": "{{count}} info",
+        "info_other": "{{count}} info"
+      },
+      "stats": "{{arrays}} arrays and {{tiles}} tiles checked in {{seconds}} s",
+      "cancelled": "cancelled, partial results",
+      "noIssues": "No issues found",
+      "sections": {
+        "root": "Root",
+        "images": "Images",
+        "cells": "Cells",
+        "transcripts": "Transcripts",
+        "misc": "Misc"
+      }
+    }
   }
 }

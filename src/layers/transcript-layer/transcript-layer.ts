@@ -7,6 +7,11 @@ import { partition } from 'lodash';
 import { LAYER_ZOOM_OFFSET } from '../../shared/constants';
 import { ZarrTranscriptLoader } from './zarr-transcript-loader';
 import { GeneNameFilterType } from '../../stores/TranscriptLayerStore';
+import {
+  recordTranscriptTileEnd,
+  recordTranscriptTileStart,
+  TranscriptTileLoadStats
+} from '../../stores/DevToolsStore';
 
 class SingleTileLayer extends CompositeLayer<SingleTileLayerProps> {
   renderLayers() {
@@ -23,27 +28,33 @@ class SingleTileLayer extends CompositeLayer<SingleTileLayerProps> {
     });
 
     const { index, textPosition, points, outlierPoints, tileData } = this.props.layerData[0];
+    const [left, top] = [textPosition.y, textPosition.x];
+    const pointsCount = Array.isArray(points) ? points.length : points;
+    const { imageTileInfo } = this.props;
+    const imageTileLabel = imageTileInfo
+      ? `img L${imageTileInfo.level} [${Math.floor(left / imageTileInfo.tileWorldSize)}, ${Math.floor(top / imageTileInfo.tileWorldSize)}] | `
+      : '';
 
     // @ INFO TEXT LAYER
     const textLayer = new TextLayer({
       id: `sub-text-layer-${this.props.id}`,
       data: [
         {
-          textLabel: `[${index.x}, ${index.y}, ${index.z}]|[${tileData.width}, ${tileData.height}]|${
-            Array.isArray(points) ? points.length : points
-          }`,
-          position: [textPosition.y, textPosition.x]
+          textLabel: `${imageTileLabel}tx p${this.props.transcriptLevels - index.z} [${index.x}, ${index.y}] | ${pointsCount} pts | ${tileData.width}px`,
+          position: [left, top]
         }
       ],
       getPosition: (d) => d.position,
       getText: (d) => d.textLabel,
       getTextAnchor: 'start',
       getAlignmentBaseline: 'top',
-      getSize: 10,
+      getPixelOffset: [6, 6],
+      getSize: 14,
+      fontWeight: 'bold',
       getColor: [255, 255, 255, 255],
       background: true,
-      backgroundPadding: [5, 5],
-      getBackgroundColor: [0, 0, 0, 150],
+      backgroundPadding: [6, 4],
+      getBackgroundColor: [0, 0, 0, 220],
       visible: this.props.showData
     });
 
@@ -71,7 +82,8 @@ class SingleTileLayer extends CompositeLayer<SingleTileLayerProps> {
       pickable: true
     });
 
-    return [boundingBoxLayer, textLayer, discardedPointsLayer, pointsLayer];
+    // Overlays last, above points
+    return [discardedPointsLayer, pointsLayer, boundingBoxLayer, textLayer];
   }
 }
 
@@ -125,8 +137,18 @@ class TranscriptLayer extends CompositeLayer<TranscriptLayerProps> {
     const getTileData = async ({ index, bbox }: getTileDataProps) => {
       if (index || bbox) {
         this.updateLoadingState(1);
+        recordTranscriptTileStart();
+        const tileLoadStart = performance.now();
+        let tileLoadStats: TranscriptTileLoadStats | null = null;
         try {
           const metadata = (await this.loadMetadata(index.z, index.x, index.y)) as any;
+          tileLoadStats = {
+            ...index,
+            // Zarr level, deck z is inverted
+            z: this.props.config.layers - index.z,
+            points: metadata.pointsData.length,
+            loadTimeMs: performance.now() - tileLoadStart
+          };
 
           let pointsData = [];
           let outlierPointsData = [];
@@ -166,6 +188,7 @@ class TranscriptLayer extends CompositeLayer<TranscriptLayerProps> {
             }
           ];
         } finally {
+          recordTranscriptTileEnd(tileLoadStats);
           this.updateLoadingState(-1);
         }
       }
@@ -199,6 +222,13 @@ class TranscriptLayer extends CompositeLayer<TranscriptLayerProps> {
           this.props.pointSize,
           this.props.colormap,
           this.props.config
+        ],
+        // Rebuild cached tiles without refetching
+        renderSubLayers: [
+          this.props.showTilesBoundries,
+          this.props.showTilesData,
+          this.props.imageTileInfo?.level,
+          this.props.imageTileInfo?.tileWorldSize
         ]
       },
       renderSubLayers: ({ id, data }) =>
@@ -209,7 +239,9 @@ class TranscriptLayer extends CompositeLayer<TranscriptLayerProps> {
           showBoundries: this.props.showTilesBoundries,
           showData: this.props.showTilesData,
           showDiscardedPoints: this.props.showDiscardedPoints,
-          parsedColorMap: this.parsedColorMap
+          parsedColorMap: this.parsedColorMap,
+          transcriptLevels: this.props.config.layers,
+          imageTileInfo: this.props.imageTileInfo ?? null
         })
     });
     return [tiledLayer];

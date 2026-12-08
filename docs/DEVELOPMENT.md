@@ -43,6 +43,15 @@ pnpm dev  # Starts on http://localhost:5173
 - `pnpm format` - Code formatting
 - `pnpm type-check` - TypeScript validation
 
+### Dev Tools
+
+A bug icon in the viewer's top-right corner opens debug options: stats HUD, image and transcript tile boundaries, and **Validate Zarr** (structure and metadata of every group, array and transcript tile) with a copyable report.
+
+- Always enabled in `pnpm dev`
+- Deployed builds: set `VITE_ENABLE_DEV_TOOLS=true` (enabled for staging in Vercel, never for production)
+- Local builds: copy `.env.example` to `.env.local` (gitignored) and set the value there
+- Without the flag the dev tools code is not included in the bundle at all
+
 ### Before Committing
 
 - [ ] `pnpm lint` - Fix linting issues
