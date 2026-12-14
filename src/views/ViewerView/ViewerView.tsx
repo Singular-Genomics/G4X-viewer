@@ -21,9 +21,16 @@ import { ViewerLoadingBar } from '../../components/ViewerLoadingBar';
 import { useCellSegmentationLayerStore } from '../../stores/CellSegmentationLayerStore/CellSegmentationLayerStore';
 import { MobileLayerControls } from '../../components/MobileLayerControls';
 import { useOnDemandDataLoader } from '../../hooks/useOnDemandDataLoader.hook';
+import { lazy, Suspense } from 'react';
+import { DEV_TOOLS_ENABLED } from '../../shared/constants';
 
 // Delay prevents loader flicker for very short transcript tile requests.
 const TRANSCRIPT_TILES_LOADING_DELAY_MS = 150;
+
+// Lazy so prod builds drop it
+const DevTools = DEV_TOOLS_ENABLED
+  ? lazy(() => import('../../components/DevTools').then((module) => ({ default: module.DevTools })))
+  : null;
 
 export const ViewerView = ({ className, isViewerActive = true }: ViewerViewProps) => {
   const theme = useTheme();
@@ -90,6 +97,11 @@ export const ViewerView = ({ className, isViewerActive = true }: ViewerViewProps
           {isDesktop && <SummaryButton />}
           {isDesktop && <ShareSettingsButton />}
           {isDesktop && <DetailsPopup />}
+          {DevTools && isDesktop && source && (
+            <Suspense fallback={null}>
+              <DevTools />
+            </Suspense>
+          )}
         </>
       </Box>
       {isDesktop && <ViewController imageLoaded={!!source} />}

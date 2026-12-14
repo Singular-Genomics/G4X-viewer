@@ -12,6 +12,9 @@ export const DEFAULT_OVERVIEW_MOBILE = {
 
 export const LAYER_ZOOM_OFFSET = 2;
 
+// On in dev, opt-in via env on staging
+export const DEV_TOOLS_ENABLED = import.meta.env.DEV || import.meta.env.VITE_ENABLE_DEV_TOOLS === 'true';
+
 export const COLORMAP_OPTIONS = [
   'viridis',
   'greys',
