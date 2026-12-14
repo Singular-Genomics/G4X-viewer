@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useZarrDataStore } from '../../../stores/ZarrDataStore';
 import { validateZarr } from './ZarrValidator.helpers';
-import { ZarrValidationProgress, ZarrValidationReport } from './ZarrValidator.types';
+import { ZarrValidationMode, ZarrValidationProgress, ZarrValidationReport } from './ZarrValidator.types';
 
 export const useZarrValidation = () => {
   const zarrStoreFactory = useZarrDataStore((store) => store.zarrStoreFactory);
@@ -21,26 +21,30 @@ export const useZarrValidation = () => {
 
   useEffect(() => () => abortControllerRef.current?.abort(), []);
 
-  const start = useCallback(async () => {
-    if (!zarrStoreFactory) return;
-    const abortController = new AbortController();
-    abortControllerRef.current = abortController;
-    setIsRunning(true);
-    setReport(null);
-    setProgress(null);
+  const start = useCallback(
+    async (mode: ZarrValidationMode) => {
+      if (!zarrStoreFactory) return;
+      const abortController = new AbortController();
+      abortControllerRef.current = abortController;
+      setIsRunning(true);
+      setReport(null);
+      setProgress(null);
 
-    const result = await validateZarr({
-      storeFactory: zarrStoreFactory,
-      signal: abortController.signal,
-      onProgress: (nextProgress) => {
-        if (abortControllerRef.current === abortController) setProgress(nextProgress);
-      }
-    });
+      const result = await validateZarr({
+        mode,
+        storeFactory: zarrStoreFactory,
+        signal: abortController.signal,
+        onProgress: (nextProgress) => {
+          if (abortControllerRef.current === abortController) setProgress(nextProgress);
+        }
+      });
 
-    if (abortControllerRef.current !== abortController) return;
-    setReport(result);
-    setIsRunning(false);
-  }, [zarrStoreFactory]);
+      if (abortControllerRef.current !== abortController) return;
+      setReport(result);
+      setIsRunning(false);
+    },
+    [zarrStoreFactory]
+  );
 
   const cancel = useCallback(() => abortControllerRef.current?.abort(), []);
 

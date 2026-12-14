@@ -502,7 +502,12 @@
       "open": "Validate Zarr",
       "running": "Validating Zarr...",
       "title": "Zarr validation",
-      "description": "Checks structure and metadata of every group, array and transcript tile",
+      "modes": {
+        "quick": "Quick",
+        "quickDescription": "Structure and metadata of every group, array and transcript tile",
+        "full": "Full",
+        "fullDescription": "Also reads all cell and transcript data to find generation errors (slower)"
+      },
       "start": "Start",
       "cancel": "Cancel",
       "copyReport": "Copy report",

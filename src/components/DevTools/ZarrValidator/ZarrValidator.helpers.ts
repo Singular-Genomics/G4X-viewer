@@ -1,3 +1,4 @@
+import { get, open } from 'zarrita';
 import type { ZarritaStoreFactory } from '../../../utils/ZarrDataSet.types';
 import { ZARR_CELL_FIELDS, ZARR_SUBPATHS } from '../../../utils/ZarrPaths';
 import {
@@ -12,6 +13,7 @@ import {
   DtypeKind,
   ZarrArrayMeta,
   ZarrValidationIssue,
+  ZarrValidationMode,
   ZarrValidationProgress,
   ZarrValidationReport,
   ZarrValidationSection,
@@ -26,8 +28,11 @@ const SECTION_ORDER: ZarrValidationSection[] = ['root', 'images', 'cells', 'tran
 
 type Json = Record<string, any>;
 type ImageSize = { width: number; height: number };
+type ArrayData = { data: any; shape: number[] };
+type CellsSummary = { totalCounts: Map<number, number> | null };
 
 type ValidationContext = {
+  mode: ZarrValidationMode;
   storeFactory: ZarritaStoreFactory;
   signal: AbortSignal;
   section: ZarrValidationSection;
@@ -43,6 +48,8 @@ const isObject = (value: unknown): value is Json =>
 const isStringArray = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((item) => typeof item === 'string');
 const isPowerOfTwo = (value: number) => value > 0 && (value & (value - 1)) === 0;
+const valueAt = (data: any, index: number) => Number(data.get ? data.get(index) : data[index]);
+const stringAt = (data: any, index: number) => String(data.get ? data.get(index) : data[index]);
 
 // Grouped by message
 const addIssue = (
@@ -134,6 +141,31 @@ const readArrayMeta = async (ctx: ValidationContext, arrayPath: string): Promise
     return null;
   }
   return meta as ZarrArrayMeta;
+};
+
+const readArrayData = async (ctx: ValidationContext, arrayPath: string): Promise<ArrayData | null> => {
+  try {
+    const array = await open.v2(ctx.storeFactory(arrayPath) as any, { kind: 'array', attrs: false });
+    return (await get(array)) as ArrayData;
+  } catch (error) {
+    addIssue(ctx, 'error', 'Array data could not be read', `${arrayPath}: ${(error as Error).message}`);
+    return null;
+  }
+};
+
+// Rows with any NaN / Infinity
+const countNonFiniteRows = (chunk: ArrayData) => {
+  const columns = chunk.shape[1] ?? 1;
+  let count = 0;
+  for (let row = 0; row < chunk.shape[0]; row++) {
+    for (let column = 0; column < columns; column++) {
+      if (!Number.isFinite(valueAt(chunk.data, row * columns + column))) {
+        count += 1;
+        break;
+      }
+    }
+  }
+  return count;
 };
 
 // e.g. '<u2', '<U8'
@@ -286,12 +318,219 @@ const validateImages = async (ctx: ValidationContext): Promise<ImageSize | null>
   return imageSize;
 };
 
-const validateSegmentation = async (ctx: ValidationContext, folder: string) => {
+const validateSegmentationContent = async (
+  ctx: ValidationContext,
+  base: string,
+  metas: Record<string, ZarrArrayMeta | null | undefined>,
+  clusterLabels: { key: string; index: number; order: Set<string> }[],
+  imageSize: ImageSize | null
+): Promise<CellsSummary> => {
+  const read = (field: string) => (metas[field] ? readArrayData(ctx, `${base}/${field}`) : Promise.resolve(null));
+  const fields = [
+    ZARR_CELL_FIELDS.cellId,
+    ZARR_CELL_FIELDS.polygonOffsets,
+    ZARR_CELL_FIELDS.polygonVerticesXy,
+    ZARR_CELL_FIELDS.geneIndptr,
+    ZARR_CELL_FIELDS.geneIndices,
+    ZARR_CELL_FIELDS.geneCounts,
+    ZARR_CELL_FIELDS.totalCounts,
+    ZARR_CELL_FIELDS.totalGenes,
+    ZARR_CELL_FIELDS.clusterId,
+    ZARR_CELL_FIELDS.position,
+    ZARR_CELL_FIELDS.proteinValues,
+    ZARR_CELL_FIELDS.umap
+  ];
+  const chunks: Record<string, ArrayData | null> = {};
+  // Sequential, these arrays can be large
+  for (const field of fields) {
+    if (ctx.signal.aborted) return { totalCounts: null };
+    chunks[field] = await read(field);
+  }
+  const cellIdChunk = chunks[ZARR_CELL_FIELDS.cellId];
+  const offsetsChunk = chunks[ZARR_CELL_FIELDS.polygonOffsets];
+  const verticesChunk = chunks[ZARR_CELL_FIELDS.polygonVerticesXy];
+  const indptrChunk = chunks[ZARR_CELL_FIELDS.geneIndptr];
+  const indicesChunk = chunks[ZARR_CELL_FIELDS.geneIndices];
+  const countsChunk = chunks[ZARR_CELL_FIELDS.geneCounts];
+  const totalCountsChunk = chunks[ZARR_CELL_FIELDS.totalCounts];
+  const totalGenesChunk = chunks[ZARR_CELL_FIELDS.totalGenes];
+  const clusterChunk = chunks[ZARR_CELL_FIELDS.clusterId];
+  const positionChunk = chunks[ZARR_CELL_FIELDS.position];
+  const cellCount = cellIdChunk?.shape[0];
+
+  if (cellIdChunk) {
+    const cellIds = new Set<number>();
+    for (let i = 0; i < cellIdChunk.shape[0]; i++) cellIds.add(valueAt(cellIdChunk.data, i));
+    if (cellIds.size !== cellIdChunk.shape[0]) {
+      addIssue(
+        ctx,
+        'error',
+        'Duplicate cell ids',
+        `${base}/cell_id: ${cellIdChunk.shape[0] - cellIds.size} duplicates`
+      );
+    }
+  }
+
+  // Start at 0, never decrease, end at the target length
+  const isValidOffsets = (chunk: ArrayData | null, targetLength: number | undefined, field: string, target: string) => {
+    if (!chunk || targetLength === undefined) return false;
+    const count = chunk.shape[0];
+    let isMonotonic = true;
+    for (let i = 1; i < count && isMonotonic; i++) isMonotonic = valueAt(chunk.data, i) >= valueAt(chunk.data, i - 1);
+    const first = valueAt(chunk.data, 0);
+    const last = valueAt(chunk.data, count - 1);
+    if (first === 0 && isMonotonic && last === targetLength) return true;
+    addIssue(
+      ctx,
+      'error',
+      `${field} is not consistent with ${target}`,
+      `${base}/${field}: first ${first}, last ${last}, ${target} length ${targetLength}, monotonic ${isMonotonic}`
+    );
+    return false;
+  };
+  const areOffsetsValid = isValidOffsets(
+    offsetsChunk,
+    verticesChunk?.shape[0],
+    ZARR_CELL_FIELDS.polygonOffsets,
+    ZARR_CELL_FIELDS.polygonVerticesXy
+  );
+  const isIndptrValid = isValidOffsets(
+    indptrChunk,
+    indicesChunk?.shape[0],
+    ZARR_CELL_FIELDS.geneIndptr,
+    ZARR_CELL_FIELDS.geneIndices
+  );
+
+  if (areOffsetsValid && offsetsChunk) {
+    let degenerate = 0;
+    for (let i = 1; i < offsetsChunk.shape[0]; i++) {
+      if (valueAt(offsetsChunk.data, i) - valueAt(offsetsChunk.data, i - 1) < 3) degenerate += 1;
+    }
+    if (degenerate) addIssue(ctx, 'error', 'Polygons with fewer than 3 vertices', `${base}: ${degenerate} cells`);
+  }
+
+  if (verticesChunk) {
+    const nonFinite = countNonFiniteRows(verticesChunk);
+    if (nonFinite)
+      addIssue(ctx, 'error', 'Non-finite polygon vertices', `${base}/polygon_vertices_xy: ${nonFinite} vertices`);
+    if (imageSize) {
+      let outside = 0;
+      for (let i = 0; i < verticesChunk.shape[0]; i++) {
+        const x = valueAt(verticesChunk.data, i * 2);
+        const y = valueAt(verticesChunk.data, i * 2 + 1);
+        if (
+          Number.isFinite(x) &&
+          Number.isFinite(y) &&
+          !(x >= 0 && x <= imageSize.width && y >= 0 && y <= imageSize.height)
+        )
+          outside += 1;
+      }
+      if (outside) addIssue(ctx, 'warning', 'Polygon vertices outside the image', `${base}: ${outside} vertices`);
+    }
+  }
+
+  const geneCount = metas[ZARR_CELL_FIELDS.geneNames]?.shape[0];
+  if (indicesChunk && geneCount !== undefined) {
+    let outOfRange = 0;
+    for (let i = 0; i < indicesChunk.shape[0]; i++) {
+      const geneIndex = valueAt(indicesChunk.data, i);
+      if (!(geneIndex >= 0 && geneIndex < geneCount)) outOfRange += 1;
+    }
+    if (outOfRange) addIssue(ctx, 'error', 'gene_indices out of range', `${base}/gene_indices: ${outOfRange} values`);
+  }
+
+  // Per-cell sums of the sparse gene matrix
+  const canSumGenes = isIndptrValid && indptrChunk && countsChunk && cellCount === indptrChunk.shape[0] - 1;
+  if (canSumGenes && totalCountsChunk && totalCountsChunk.shape[0] === cellCount) {
+    let mismatched = 0;
+    const examples: string[] = [];
+    for (let cell = 0; cell < cellCount; cell++) {
+      let sum = 0;
+      const end = valueAt(indptrChunk.data, cell + 1);
+      for (let i = valueAt(indptrChunk.data, cell); i < end; i++) sum += valueAt(countsChunk.data, i);
+      const total = valueAt(totalCountsChunk.data, cell);
+      if (Math.abs(sum - total) > 1e-3 * Math.max(1, total)) {
+        mismatched += 1;
+        if (examples.length < MAX_EXAMPLES)
+          examples.push(`${base}: cell ${cell}, gene_counts sum ${sum}, total ${total}`);
+      }
+    }
+    if (mismatched)
+      addIssue(ctx, 'warning', `total_counts differs from the gene_counts sum in ${mismatched} cells`, examples);
+  }
+  if (canSumGenes && totalGenesChunk && totalGenesChunk.shape[0] === cellCount) {
+    let mismatched = 0;
+    for (let cell = 0; cell < cellCount; cell++) {
+      const genes = valueAt(indptrChunk.data, cell + 1) - valueAt(indptrChunk.data, cell);
+      if (genes !== valueAt(totalGenesChunk.data, cell)) mismatched += 1;
+    }
+    if (mismatched) {
+      addIssue(
+        ctx,
+        'warning',
+        'total_genes differs from the number of genes in gene_indptr',
+        `${base}: ${mismatched} cells`
+      );
+    }
+  }
+
+  if (clusterChunk) {
+    const [rows, columns] = clusterChunk.shape;
+    clusterLabels.forEach(({ key, index, order }) => {
+      if (index >= columns) return;
+      let unknown = 0;
+      for (let row = 0; row < rows; row++) {
+        if (!order.has(stringAt(clusterChunk.data, row * columns + index))) unknown += 1;
+      }
+      if (unknown)
+        addIssue(ctx, 'warning', 'Cluster ids missing from clusterID_order', `${base}: ${key}, ${unknown} cells`);
+    });
+  }
+
+  if (positionChunk && imageSize) {
+    let outside = 0;
+    for (let i = 0; i < positionChunk.shape[0]; i++) {
+      const x = valueAt(positionChunk.data, i * 2);
+      const y = valueAt(positionChunk.data, i * 2 + 1);
+      if (
+        Number.isFinite(x) &&
+        Number.isFinite(y) &&
+        !(x >= 0 && x <= imageSize.width && y >= 0 && y <= imageSize.height)
+      )
+        outside += 1;
+    }
+    if (outside) addIssue(ctx, 'warning', 'Cell centroids outside the image', `${base}/position: ${outside} cells`);
+  }
+
+  [ZARR_CELL_FIELDS.proteinValues, ZARR_CELL_FIELDS.umap, ZARR_CELL_FIELDS.position].forEach((field) => {
+    const chunk = chunks[field];
+    if (!chunk || getDtypeKind(metas[field]!.dtype) !== 'float') return;
+    const nonFinite = countNonFiniteRows(chunk);
+    if (!nonFinite) return;
+    // Cells filtered out of the UMAP are expected
+    if (field === ZARR_CELL_FIELDS.umap)
+      addIssue(ctx, 'info', 'Cells without UMAP coordinates (NaN)', `${base}: ${nonFinite} cells`);
+    else addIssue(ctx, 'warning', 'Non-finite values (NaN / Infinity)', `${base}/${field}: ${nonFinite} cells`);
+  });
+
+  if (!cellIdChunk || !totalCountsChunk || totalCountsChunk.shape[0] !== cellCount) return { totalCounts: null };
+  const totalCounts = new Map<number, number>();
+  for (let i = 0; i < cellIdChunk.shape[0]; i++) {
+    totalCounts.set(valueAt(cellIdChunk.data, i), valueAt(totalCountsChunk.data, i));
+  }
+  return { totalCounts };
+};
+
+const validateSegmentation = async (
+  ctx: ValidationContext,
+  folder: string,
+  imageSize: ImageSize | null
+): Promise<CellsSummary | null> => {
   const base = `${ZARR_SUBPATHS.cells.base}/${folder}`;
   const attrs = await readJson(ctx, `${base}/.zattrs`);
   if (attrs === undefined) addIssue(ctx, 'error', 'Segmentation .zattrs missing (no cluster labels)', base);
 
-  const clusterLabels: { key: string; index: number }[] = [];
+  const clusterLabels: { key: string; index: number; order: Set<string> }[] = [];
   let clusterLabelCount: number | undefined;
   if (attrs) {
     if (!isObject(attrs.cluster_labels) || !Object.keys(attrs.cluster_labels).length) {
@@ -311,7 +550,9 @@ const validateSegmentation = async (ctx: ValidationContext, folder: string) => {
             addIssue(ctx, 'warning', 'Cluster ids without a color', `${base}: ${key}, ${withoutColor.length} ids`);
           }
         }
-        if (Number.isInteger(label?.index)) clusterLabels.push({ key, index: label.index });
+        if (Number.isInteger(label?.index) && isStringArray(order)) {
+          clusterLabels.push({ key, index: label.index, order: new Set(order) });
+        }
       });
     }
     if (!isStringArray(attrs.cluster_labels_order)) {
@@ -412,18 +653,21 @@ const validateSegmentation = async (ctx: ValidationContext, folder: string) => {
       `${base}: [${genesShape}] vs [${dimensions.cells}, ${dimensions.genes}]`
     );
   }
+
+  if (ctx.mode !== 'full') return null;
+  return validateSegmentationContent(ctx, base, metas, clusterLabels, imageSize);
 };
 
-const validateCells = async (ctx: ValidationContext) => {
+const validateCells = async (ctx: ValidationContext, imageSize: ImageSize | null): Promise<CellsSummary | null> => {
   startSection(ctx, 'cells');
   const attrs = await readJson(ctx, ZARR_SUBPATHS.attrs.cells);
   if (attrs === undefined) addIssue(ctx, 'info', 'No segmentation (cells/.zattrs missing)');
-  if (!attrs) return;
+  if (!attrs) return null;
 
   const { segmentation_order: order, segmentation_sources: sources } = attrs;
   if (!isStringArray(order) || !order.length) addIssue(ctx, 'error', 'segmentation_order missing or empty');
   if (!isObject(sources)) addIssue(ctx, 'error', 'segmentation_sources missing');
-  if (!isStringArray(order) || !isObject(sources)) return;
+  if (!isStringArray(order) || !isObject(sources)) return null;
 
   const folders = order.flatMap((id) => {
     if (typeof sources[id] === 'string') return [sources[id] as string];
@@ -432,13 +676,18 @@ const validateCells = async (ctx: ValidationContext) => {
   });
 
   startSection(ctx, 'cells', folders.length);
-  for (const folder of folders) {
-    await validateSegmentation(ctx, folder);
+  // Transcripts are assigned to the first segmentation
+  let summary: CellsSummary | null = null;
+  for (const [index, folder] of folders.entries()) {
+    if (ctx.signal.aborted) break;
+    const folderSummary = await validateSegmentation(ctx, folder, imageSize);
+    if (index === 0) summary = folderSummary;
     advanceProgress(ctx);
   }
+  return summary;
 };
 
-const validateTranscripts = async (ctx: ValidationContext, imageSize: ImageSize | null) => {
+const validateTranscripts = async (ctx: ValidationContext, imageSize: ImageSize | null, cells: CellsSummary | null) => {
   startSection(ctx, 'transcripts');
   const attrs = await readJson(ctx, ZARR_SUBPATHS.attrs.transcripts);
   if (attrs === undefined) addIssue(ctx, 'info', 'No transcripts (transcripts/.zattrs missing)');
@@ -487,18 +736,30 @@ const validateTranscripts = async (ctx: ValidationContext, imageSize: ImageSize 
       .filter((gene) => !ordered.has(gene))
       .forEach((gene) => addIssue(ctx, 'info', 'Genes with a color but not in gene_order', gene));
   }
+  const knownGenes = isStringArray(geneOrder)
+    ? new Set(geneOrder)
+    : isObject(geneColors)
+      ? new Set(Object.keys(geneColors))
+      : null;
 
   // p0 = finest level
-  const tiles: { level: number; x: number; y: number }[] = [];
+  const tiles: { level: number; x: number; y: number; size: number }[] = [];
   for (let level = 0; level <= layers; level++) {
     const size = tileSize / 2 ** (layers - level);
     for (let y = 0; y < Math.ceil(layerHeight / size); y++) {
-      for (let x = 0; x < Math.ceil(layerWidth / size); x++) tiles.push({ level, x, y });
+      for (let x = 0; x < Math.ceil(layerWidth / size); x++) tiles.push({ level, x, y, size });
     }
   }
 
+  const pointsPerLevel: number[] = new Array(layers + 1).fill(0);
+  const unknownGenes = new Set<string>();
+  const unknownCellIdTiles: string[] = [];
+  let unknownCellIdCount = 0;
+  // p0 transcripts per cell, compared with total_counts
+  const transcriptsPerCell = new Map<number, number>();
+
   startSection(ctx, 'transcripts', tiles.length);
-  await runPool(ctx, tiles, async ({ level, x, y }) => {
+  await runPool(ctx, tiles, async ({ level, x, y, size }) => {
     const base = ZARR_SUBPATHS.transcripts.tile({ z: level, y, x });
     const metas = await Promise.all(TRANSCRIPT_TILE_FIELDS.map((field) => readArrayMeta(ctx, `${base}/${field}`)));
     ctx.checkedTiles += 1;
@@ -516,13 +777,16 @@ const validateTranscripts = async (ctx: ValidationContext, imageSize: ImageSize 
     }
 
     const [cellIdMeta, geneMeta, positionMeta] = metas as ZarrArrayMeta[];
+    let hasMetadataError = false;
     TRANSCRIPT_TILE_FIELDS.forEach((field, index) => {
       if (!hasKind(metas[index]!, TRANSCRIPT_TILE_FIELD_KINDS[field])) {
+        hasMetadataError = true;
         addIssue(ctx, 'error', `Tile ${field} has unexpected dtype`, `${base}/${field}: ${metas[index]!.dtype}`);
       }
     });
     const isColumn = (shape: number[]) => shape.length === 1 || (shape.length === 2 && shape[1] === 1);
     if (!isColumn(cellIdMeta.shape) || !isColumn(geneMeta.shape)) {
+      hasMetadataError = true;
       addIssue(ctx, 'error', 'Tile cell_id / gene_name must have shape [n] or [n, 1]', base);
     }
     if (positionMeta.shape.length !== 2 || positionMeta.shape[1] !== 2) {
@@ -540,7 +804,88 @@ const validateTranscripts = async (ctx: ValidationContext, imageSize: ImageSize 
       return;
     }
     if (count === 0) addIssue(ctx, 'info', 'Empty tiles', base);
+    // Content of a tile with broken metadata would only add noise
+    if (ctx.mode !== 'full' || count === 0 || hasMetadataError) return;
+
+    const [cellIdChunk, geneChunk, positionChunk] = await Promise.all(
+      TRANSCRIPT_TILE_FIELDS.map((field) => readArrayData(ctx, `${base}/${field}`))
+    );
+    if (!cellIdChunk || !geneChunk || !positionChunk) return;
+    pointsPerLevel[level] += count;
+
+    let nonFinite = 0;
+    let outsideTile = 0;
+    let outsideLayer = 0;
+    let unknownCellIds = 0;
+    for (let i = 0; i < count; i++) {
+      const px = valueAt(positionChunk.data, i * 2);
+      const py = valueAt(positionChunk.data, i * 2 + 1);
+      if (!Number.isFinite(px) || !Number.isFinite(py)) nonFinite += 1;
+      else if (!(px >= x * size && px <= (x + 1) * size && py >= y * size && py <= (y + 1) * size)) outsideTile += 1;
+      if (!(px >= 0 && px <= layerWidth && py >= 0 && py <= layerHeight)) outsideLayer += 1;
+      if (knownGenes) {
+        const gene = stringAt(geneChunk.data, i);
+        if (!knownGenes.has(gene)) unknownGenes.add(gene);
+      }
+      // 0 = not assigned to a cell
+      const cellId = valueAt(cellIdChunk.data, i);
+      if (!cells?.totalCounts || cellId === 0) continue;
+      if (!cells.totalCounts.has(cellId)) unknownCellIds += 1;
+      else if (level === 0) transcriptsPerCell.set(cellId, (transcriptsPerCell.get(cellId) ?? 0) + 1);
+    }
+    if (nonFinite) addIssue(ctx, 'error', 'Non-finite transcript positions', `${base}: ${nonFinite} of ${count}`);
+    if (outsideTile) addIssue(ctx, 'error', 'Points outside their tile', `${base}: ${outsideTile} of ${count}`);
+    if (outsideLayer)
+      addIssue(ctx, 'warning', 'Points outside the layer extent', `${base}: ${outsideLayer} of ${count}`);
+    if (unknownCellIds) {
+      unknownCellIdCount += unknownCellIds;
+      if (unknownCellIdTiles.length < MAX_EXAMPLES) unknownCellIdTiles.push(`${base}: ${unknownCellIds}`);
+    }
   });
+
+  if (ctx.mode !== 'full' || ctx.signal.aborted) return;
+  if (unknownGenes.size) addIssue(ctx, 'warning', 'Genes in tiles but not in gene_order', [...unknownGenes]);
+  if (unknownCellIdCount) {
+    addIssue(
+      ctx,
+      'warning',
+      `Transcripts reference ${unknownCellIdCount} cell ids missing from the segmentation`,
+      unknownCellIdTiles
+    );
+  }
+
+  if (cells?.totalCounts) {
+    let mismatched = 0;
+    const examples: string[] = [];
+    cells.totalCounts.forEach((total, cellId) => {
+      const transcripts = transcriptsPerCell.get(cellId) ?? 0;
+      if (transcripts === total) return;
+      mismatched += 1;
+      if (examples.length < MAX_EXAMPLES)
+        examples.push(`cell ${cellId}: ${transcripts} transcripts, total_counts ${total}`);
+    });
+    if (mismatched) {
+      addIssue(ctx, 'warning', `p0 transcripts per cell differ from total_counts in ${mismatched} cells`, examples);
+    }
+  }
+
+  // Coarser levels are subsamples of finer ones
+  pointsPerLevel.forEach((points, level) => {
+    if (level > 0 && points > pointsPerLevel[level - 1]) {
+      addIssue(
+        ctx,
+        'warning',
+        'Coarser level has more points than the finer one',
+        `p${level}: ${points}, p${level - 1}: ${pointsPerLevel[level - 1]}`
+      );
+    }
+  });
+  addIssue(
+    ctx,
+    'info',
+    'Points per level',
+    pointsPerLevel.map((points, level) => `p${level}: ${points.toLocaleString('en-US')}`).join(', ')
+  );
 };
 
 const validateMisc = async (ctx: ValidationContext) => {
@@ -559,16 +904,19 @@ const sortIssues = (issues: ZarrValidationIssue[]) =>
   );
 
 export const validateZarr = async ({
+  mode,
   storeFactory,
   signal,
   onProgress
 }: {
+  mode: ZarrValidationMode;
   storeFactory: ZarritaStoreFactory;
   signal: AbortSignal;
   onProgress: (progress: ZarrValidationProgress) => void;
 }): Promise<ZarrValidationReport> => {
   const startedAt = performance.now();
   const ctx: ValidationContext = {
+    mode,
     storeFactory,
     signal,
     section: 'root',
@@ -582,14 +930,15 @@ export const validateZarr = async ({
   try {
     await validateRoot(ctx);
     const imageSize = signal.aborted ? null : await validateImages(ctx);
-    if (!signal.aborted) await validateCells(ctx);
-    if (!signal.aborted) await validateTranscripts(ctx, imageSize);
+    const cells = signal.aborted ? null : await validateCells(ctx, imageSize);
+    if (!signal.aborted) await validateTranscripts(ctx, imageSize, cells);
     if (!signal.aborted) await validateMisc(ctx);
   } catch (error) {
     addIssue(ctx, 'error', 'Validation stopped by an unexpected error', (error as Error).message);
   }
 
   return {
+    mode,
     issues: sortIssues([...ctx.issues.values()]),
     checkedArrays: ctx.checkedArrays,
     checkedTiles: ctx.checkedTiles,
@@ -602,7 +951,7 @@ export const formatReportAsText = (report: ZarrValidationReport, datasetName: st
   const count = (severity: ZarrValidationSeverity) =>
     report.issues.filter((issue) => issue.severity === severity).length;
   const lines = [
-    `Zarr validation: ${datasetName}`,
+    `Zarr validation (${report.mode}): ${datasetName}`,
     `${count('error')} errors, ${count('warning')} warnings, ${count('info')} info | ` +
       `${report.checkedArrays} arrays, ${report.checkedTiles} tiles, ${(report.durationMs / 1000).toFixed(1)} s` +
       (report.isCancelled ? ' | CANCELLED' : ''),

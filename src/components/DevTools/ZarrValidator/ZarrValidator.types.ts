@@ -1,3 +1,5 @@
+export type ZarrValidationMode = 'quick' | 'full';
+
 export type ZarrValidationSeverity = 'error' | 'warning' | 'info';
 
 export type ZarrValidationSection = 'root' | 'images' | 'cells' | 'transcripts' | 'misc';
@@ -17,6 +19,7 @@ export type ZarrValidationProgress = {
 };
 
 export type ZarrValidationReport = {
+  mode: ZarrValidationMode;
   issues: ZarrValidationIssue[];
   checkedArrays: number;
   checkedTiles: number;

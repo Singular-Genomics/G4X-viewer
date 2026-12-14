@@ -4,8 +4,10 @@ import {
   Dialog,
   DialogContent,
   DialogTitle,
+  FormControlLabel,
   IconButton,
   LinearProgress,
+  RadioGroup,
   Theme,
   Typography,
   alpha,
@@ -14,11 +16,13 @@ import {
 import CloseIcon from '@mui/icons-material/Close';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { GxRadio } from '../../../shared/components/GxRadio';
 import { useZarrDataStore } from '../../../stores/ZarrDataStore';
 import { formatReportAsText } from './ZarrValidator.helpers';
 import { useZarrValidation } from './ZarrValidator.hooks';
-import { ZarrValidationSection, ZarrValidationSeverity } from './ZarrValidator.types';
+import { ZarrValidationMode, ZarrValidationSection, ZarrValidationSeverity } from './ZarrValidator.types';
 
+const MODES: ZarrValidationMode[] = ['quick', 'full'];
 const SEVERITIES: ZarrValidationSeverity[] = ['error', 'warning', 'info'];
 const SECTIONS: ZarrValidationSection[] = ['root', 'images', 'cells', 'transcripts', 'misc'];
 
@@ -34,6 +38,7 @@ export const ZarrValidatorDialog = ({ isOpen, onClose, validation }: ZarrValidat
   const { t } = useTranslation();
   const fileName = useZarrDataStore((store) => store.fileName);
   const [isCopied, setIsCopied] = useState(false);
+  const [mode, setMode] = useState<ZarrValidationMode>('quick');
   const { isRunning, progress, report, start, cancel } = validation;
 
   const severityColor: Record<ZarrValidationSeverity, string> = {
@@ -69,7 +74,28 @@ export const ZarrValidatorDialog = ({ isOpen, onClose, validation }: ZarrValidat
         </IconButton>
       </DialogTitle>
       <DialogContent sx={sx.dialogContent}>
-        <Typography sx={sx.secondaryText}>{t('devTools.zarrValidation.description')}</Typography>
+        <RadioGroup
+          value={mode}
+          onChange={(event) => setMode(event.target.value as ZarrValidationMode)}
+          sx={sx.modes}
+        >
+          {MODES.map((modeOption) => (
+            <FormControlLabel
+              key={modeOption}
+              value={modeOption}
+              disabled={isRunning}
+              control={<GxRadio />}
+              label={
+                <Box>
+                  <Typography sx={sx.modeTitle}>{t(`devTools.zarrValidation.modes.${modeOption}`)}</Typography>
+                  <Typography sx={sx.secondaryText}>
+                    {t(`devTools.zarrValidation.modes.${modeOption}Description`)}
+                  </Typography>
+                </Box>
+              }
+            />
+          ))}
+        </RadioGroup>
 
         <Box sx={sx.actions}>
           {isRunning ? (
@@ -82,7 +108,7 @@ export const ZarrValidatorDialog = ({ isOpen, onClose, validation }: ZarrValidat
           ) : (
             <Button
               variant="contained"
-              onClick={start}
+              onClick={() => start(mode)}
               sx={sx.startButton}
             >
               {t('devTools.zarrValidation.start')}
@@ -214,6 +240,12 @@ const styles = (theme: Theme) => ({
   },
   secondaryText: {
     color: theme.palette.text.secondary
+  },
+  modes: {
+    gap: '8px'
+  },
+  modeTitle: {
+    fontWeight: 700
   },
   actions: {
     display: 'flex',

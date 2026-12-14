@@ -45,7 +45,7 @@ pnpm dev  # Starts on http://localhost:5173
 
 ### Dev Tools
 
-A bug icon in the viewer's top-right corner opens debug options: stats HUD, image and transcript tile boundaries, and **Validate Zarr** (structure and metadata of every group, array and transcript tile) with a copyable report.
+A bug icon in the viewer's top-right corner opens debug options: stats HUD, image and transcript tile boundaries, and **Validate Zarr** with a copyable report: Quick checks structure and metadata of every group, array and transcript tile, Full also reads all cell and transcript data to catch generation errors (e.g. counts that don't add up, points outside their tile, unknown genes or cell ids).
 
 - Always enabled in `pnpm dev`
 - Deployed builds: set `VITE_ENABLE_DEV_TOOLS=true` (enabled for staging in Vercel, never for production)
