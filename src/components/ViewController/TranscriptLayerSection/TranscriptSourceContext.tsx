@@ -57,7 +57,7 @@ const TRANSCRIPT_SOURCE_BINDINGS: Record<TranscriptSource, TranscriptSourceBindi
       ),
     useLayersCount: () => useZarrDataStore((store) => store.directSeq.layerConfig.layers),
     colormapExportFileName: 'custom_direct-seq-colormap',
-    fallbackNameLabelKey: 'transcript.targetName',
+    fallbackNameLabelKey: 'transcript.probe',
     filterTableTitleKey: 'directSeqSettings.filterTableTitle',
     hasPointOutline: true
   }

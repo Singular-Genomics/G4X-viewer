@@ -20,6 +20,8 @@ export type ZarrTranscriptAttrs = {
   // Per-target metadata, fully replaces gene_colors / gene_order when present
   metadata?: Record<string, ZarrTargetMetadata>;
   metadata_order?: string[];
+  // Indexed Direct-Seq tiles address this dictionary, independent of display order.
+  probe_order?: string[];
 };
 
 // `color` is required, every other field (gene, hotspot, variant, length, ...) becomes a filter table column
@@ -44,6 +46,7 @@ export type ZarrTranscriptPoint = {
   cellId: string;
   geneName: string;
   position: [number, number];
+  target?: string;
   sequence?: string;
   meanQs?: number;
 };
@@ -66,7 +69,7 @@ export type ZarrCellsSegmentations = {
   segmentationSources: Record<string, string>;
 };
 
-export type ZarrTranscriptField = 'cell_id' | 'gene_name' | 'target' | 'position' | 'sequence' | 'mean_QS';
+export type ZarrTranscriptField = 'cell_id' | 'gene_name' | 'probe' | 'position' | 'sequence' | 'mean_QS';
 
 export type ZarrTranscriptTileFieldParams = ZarrTileCoordinates & {
   field: ZarrTranscriptField;

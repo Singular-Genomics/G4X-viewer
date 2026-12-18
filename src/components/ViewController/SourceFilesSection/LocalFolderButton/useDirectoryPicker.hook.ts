@@ -102,7 +102,6 @@ export const useDirectoryPicker = () => {
     }
 
     const transcriptAttrs = await readJsonFromHandle(handle, ZARR_SUBPATHS.attrs.transcripts);
-    const directSeqAttrs = await readJsonFromHandle(handle, ZARR_SUBPATHS.attrs.directSeq);
     const rootAttrs = await readJsonFromHandle(handle, ZARR_SUBPATHS.attrs.root);
     const imageAttrs = await readJsonFromHandle(handle, ZARR_SUBPATHS.attrs.images);
     const cellsAttrs = await readJsonFromHandle(handle, ZARR_SUBPATHS.attrs.cells);
@@ -113,9 +112,16 @@ export const useDirectoryPicker = () => {
       .map((label) => ({ label, folderName: segmentationSources[label] }))
       .filter((seg) => !!seg.folderName);
 
+    const { LocalFileHandleZarritaStore } = await import('../../../../loaders/LocalFileStore');
+
+    // Create zarrita store factory for local files
+    const zarrStoreFactory: ZarritaStoreFactory = (subpath: string) => new LocalFileHandleZarritaStore(handle, subpath);
+
+    const zarrDataSet = new ZarrDataSet('', zarrStoreFactory);
+
     const hasImagesData = imageAttrs !== null;
     const hasTranscriptsData = !!transcriptAttrs?.layer_config;
-    const hasDirectSeqData = !!directSeqAttrs?.layer_config;
+    const hasDirectSeqData = await zarrDataSet.hasDirectSeqData();
     const hasSegmentationData = availableSegmentations.length > 0;
 
     // `images` may be a symlink, which the File System Access API cannot
@@ -148,13 +154,6 @@ export const useDirectoryPicker = () => {
     pendingRootHandleRef.current = null;
     pendingWarningsRef.current = [];
     setNeedsImagesAccess(false);
-
-    const { LocalFileHandleZarritaStore } = await import('../../../../loaders/LocalFileStore');
-
-    // Create zarrita store factory for local files
-    const zarrStoreFactory: ZarritaStoreFactory = (subpath: string) => new LocalFileHandleZarritaStore(handle, subpath);
-
-    const zarrDataSet = new ZarrDataSet('', zarrStoreFactory);
 
     useZarrDataStore.getState().setFileName(handle.name);
     useZarrDataStore.getState().setZarrStoreFactory(zarrStoreFactory);

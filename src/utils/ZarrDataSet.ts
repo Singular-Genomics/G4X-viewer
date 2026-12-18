@@ -1,4 +1,4 @@
-import { open, get, FetchStore } from 'zarrita';
+import { open, get, FetchStore, ByteStringArray, UnicodeStringArray } from 'zarrita';
 import axios from 'axios';
 import type {
   ZarrLayerConfig,
@@ -19,10 +19,23 @@ import { loadCellsFromZarr, loadCellsFromStoreFactory, fetchClusterIdsFromStoreF
 
 const noCacheHeaders = { 'Cache-Control': 'no-cache' };
 
-// Direct-Seq uses `target` where transcripts use `gene_name`
-const TRANSCRIPT_NAME_FIELD: Record<ZarrTranscriptSource, ZarrTranscriptField> = {
-  transcripts: 'gene_name',
-  directSeq: 'target'
+// The layer uses geneName as the color/filter key. For indexed Direct-Seq it must
+// be the full probe name, since several variants can share the same gene.
+const tileStrings = (data: unknown, probeOrder?: string[]) => {
+  if (probeOrder) {
+    if (!(data instanceof Uint16Array)) throw new Error('Expected uint16 Direct-Seq probe indices');
+    return {
+      get(i: number) {
+        const name = probeOrder[data[i]];
+        if (typeof name !== 'string') throw new Error(`Unknown Direct-Seq probe index ${data[i]}`);
+        return name;
+      }
+    };
+  }
+  // Zarrita decodes both fixed-width ASCII (S) and Unicode (U) through get().
+  if (data instanceof ByteStringArray || data instanceof UnicodeStringArray) return data;
+  if (Array.isArray(data)) return { get: (i: number) => String(data[i]) };
+  throw new Error('Expected a string tile array');
 };
 
 export class NoCacheFetchStore {
@@ -37,14 +50,6 @@ export class NoCacheFetchStore {
   }
 }
 
-// Skips .zattrs requests — transcript tile arrays have no .zattrs, zarrita treats undefined as empty attrs.
-class SkipAttrsFetchStore extends NoCacheFetchStore {
-  override async get(key: string): Promise<Uint8Array | undefined> {
-    if (key.endsWith('.zattrs')) return undefined;
-    return super.get(key);
-  }
-}
-
 /**
  * ZarrDataSet - manages Zarr structure URL formatting
  *
@@ -56,7 +61,7 @@ class SkipAttrsFetchStore extends NoCacheFetchStore {
  *     gene_names,gene_counts,gene_indices,gene_indptr}
  *   (cluster_labels & cluster_labels_order live in /cells/{segmentation}/.zattrs)
  * - transcripts: /transcripts/p{z}/y{yy}/x{xx}/{cell_id,gene_name,position}
- * - direct_seq: /direct_seq/p{z}/y{yy}/x{xx}/{cell_id,target,position} (same layout as transcripts)
+ * - direct_seq: /direct_seq/p{z}/y{yy}/x{xx}/{cell_id,probe,position,sequence,mean_QS}
  * - run_metadata: stored in .zattrs at root level
  */
 export class ZarrDataSet {
@@ -172,19 +177,19 @@ export class ZarrDataSet {
     try {
       const store = this.storeFactory(ZARR_SUBPATHS[source].base);
       const data = await store.get(`/${ZARR_SUBPATHS.attrs.root}`);
-      if (data) {
-        const decoded = JSON.parse(new TextDecoder().decode(data));
-        this.transcriptAttrs[source] = decoded;
-        return decoded;
-      }
-      // No URL to fall back to for a custom store
-      if (this.isCustomStore) {
+      if (!data && this.isCustomStore) return {};
+
+      const attrs: ZarrTranscriptAttrs = data
+        ? JSON.parse(new TextDecoder().decode(data))
+        : (await axios.get(this.paths.attrs[source](), { headers: noCacheHeaders })).data;
+      if (
+        source === 'directSeq' &&
+        (!Array.isArray(attrs.probe_order) || !attrs.probe_order.length || !attrs.metadata)
+      ) {
         return {};
       }
-      // Fallback to axios for HTTP stores that may not support .zattrs via get()
-      const response = await axios.get(this.paths.attrs[source](), { headers: noCacheHeaders });
-      this.transcriptAttrs[source] = response.data;
-      return response.data;
+      this.transcriptAttrs[source] = attrs;
+      return attrs;
     } catch (error) {
       console.error(`Failed to fetch ${source} .zattrs:`, error);
       return {};
@@ -200,7 +205,12 @@ export class ZarrDataSet {
 
   // Everything the filter table and colormap are built from, `metadata` takes precedence over gene_colors / gene_order
   public async fetchColorMapAttrs(source: ZarrTranscriptSource = 'transcripts'): Promise<ZarrColorMapAttrs> {
-    const { gene_colors, gene_order, metadata, metadata_order } = await this.fetchTranscriptAttrs(source);
+    const { gene_colors, gene_order, metadata, metadata_order, probe_order } = await this.fetchTranscriptAttrs(source);
+    if (source === 'directSeq' && probe_order && metadata) {
+      // Include the dictionary key as a searchable column in the metadata table.
+      const entries = Object.entries(metadata).map(([probe, fields]) => [probe, { probe, ...fields }] as const);
+      return { metadata: Object.fromEntries(entries), metadata_order: metadata_order ?? probe_order };
+    }
     return { gene_colors, gene_order, metadata, metadata_order };
   }
 
@@ -243,23 +253,37 @@ export class ZarrDataSet {
     return levels.length > 0 ? levels : [0, 1, 2, 3, 4];
   }
 
+  private async getTileConfig(source: ZarrTranscriptSource) {
+    const attrs = await this.fetchTranscriptAttrs(source);
+    const isDirectSeq = source === 'directSeq';
+    const probeOrder = isDirectSeq ? attrs.probe_order : undefined;
+    if (isDirectSeq && !probeOrder) return null;
+    const nameField: ZarrTranscriptField = isDirectSeq ? 'probe' : 'gene_name';
+    return {
+      nameField,
+      probeOrder,
+      metadata: probeOrder ? attrs.metadata : undefined,
+      maxZoom: attrs.layer_config?.layers ?? 4
+    };
+  }
+
   public async getTranscriptTileData(
     { z, y, x }: ZarrTileCoordinates,
     source: ZarrTranscriptSource = 'transcripts'
   ): Promise<ZarrTranscriptTileData | null> {
     try {
-      const transcriptConfig = await this.fetchTranscriptLayerConfig(source);
-      const maxZoom = transcriptConfig ? transcriptConfig.layers : 4;
+      const config = await this.getTileConfig(source);
+      if (!config) return null;
+      const { nameField, probeOrder, metadata, maxZoom } = config;
       const invertedZ = maxZoom - z;
 
       const tileField = (field: ZarrTranscriptField) => ZARR_SUBPATHS[source].tileField({ z: invertedZ, y, x, field });
-      const nameField = TRANSCRIPT_NAME_FIELD[source];
       const isDirectSeq = source === 'directSeq';
 
       // open.v2 + attrs: false skips the .zattrs request (tile arrays have none, so it always ends in a 404 round trip)
       // and the Zarr v3 fallback probe for missing tiles. Transcript data is Zarr v2 only.
       const openField = (field: ZarrTranscriptField) =>
-        open.v2(this.storeFactory(tileField(field)) as any, { kind: 'array', attrs: false }).catch(() => null);
+        open.v2(this.storeFactory(tileField(field)), { kind: 'array', attrs: false }).catch(() => null);
 
       // sequence and mean_QS are Direct-Seq only
       const [cellIdArray, geneNameArray, positionArray, sequenceArray, meanQsArray] = await Promise.all([
@@ -283,21 +307,23 @@ export class ZarrDataSet {
       ]);
 
       const cellIds = cellIdChunk.data as Int32Array;
-      const geneNames = geneNameChunk.data as any;
+      const geneNames = tileStrings(geneNameChunk.data, probeOrder);
       const positions = positionChunk.data as Int32Array;
-      const sequences = sequenceChunk?.data as any;
+      const sequences = sequenceChunk && tileStrings(sequenceChunk.data);
       const meanQs = meanQsChunk?.data as Float32Array | undefined;
       const numberOfPoints = cellIds.length;
 
       const pointsData: ZarrTranscriptPoint[] = [];
       for (let i = 0; i < numberOfPoints; i++) {
-        const geneName = geneNames.get ? geneNames.get(i) : String(geneNames[i]);
+        const geneName = geneNames.get(i);
         const point: ZarrTranscriptPoint = {
           cellId: String(cellIds[i]),
-          geneName: geneName,
+          geneName,
           position: [positions[i * 2], positions[i * 2 + 1]]
         };
-        if (sequences) point.sequence = sequences.get ? sequences.get(i) : String(sequences[i]);
+        const target = metadata?.[geneName]?.gene_name;
+        if (typeof target === 'string') point.target = target;
+        if (sequences) point.sequence = sequences.get(i);
         if (meanQs) point.meanQs = meanQs[i];
         pointsData.push(point);
       }
@@ -320,19 +346,23 @@ export class ZarrDataSet {
   ): Promise<{ cellIds: Int32Array; geneNames: unknown; positions: Int32Array; count: number } | null> {
     try {
       const tileParams = { z: invertedZ, y, x };
-      const paths = this.paths[source];
-      const nameField = TRANSCRIPT_NAME_FIELD[source];
-
+      const config =
+        source === 'directSeq'
+          ? await this.getTileConfig(source)
+          : { nameField: 'gene_name' as const, probeOrder: undefined };
+      if (!config) return null;
+      const { nameField, probeOrder } = config;
+      const openField = (field: ZarrTranscriptField) => {
+        const params = { ...tileParams, field };
+        const store = this.isCustomStore
+          ? this.storeFactory(ZARR_SUBPATHS[source].tileField(params))
+          : new NoCacheFetchStore(this.paths[source].tileField(params));
+        return open.v2(store, { kind: 'array', attrs: false }).catch(() => null);
+      };
       const [cellIdArray, geneNameArray, positionArray] = await Promise.all([
-        open(new SkipAttrsFetchStore(paths.tileField({ ...tileParams, field: 'cell_id' })), {
-          kind: 'array'
-        }).catch(() => null),
-        open(new SkipAttrsFetchStore(paths.tileField({ ...tileParams, field: nameField })), {
-          kind: 'array'
-        }).catch(() => null),
-        open(new SkipAttrsFetchStore(paths.tileField({ ...tileParams, field: 'position' })), {
-          kind: 'array'
-        }).catch(() => null)
+        openField('cell_id'),
+        openField(nameField),
+        openField('position')
       ]);
 
       if (!cellIdArray || !geneNameArray || !positionArray) return null;
@@ -345,7 +375,7 @@ export class ZarrDataSet {
 
       return {
         cellIds: cellIdChunk.data as Int32Array,
-        geneNames: geneNameChunk.data,
+        geneNames: tileStrings(geneNameChunk.data, probeOrder),
         positions: positionChunk.data as Int32Array,
         count: (cellIdChunk.data as Int32Array).length
       };

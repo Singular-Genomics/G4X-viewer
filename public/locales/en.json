@@ -274,6 +274,7 @@
       "length": "Length"
     },
     "targetName": "Target",
+    "probe": "Probe",
     "sequence": "Sequence",
     "meanQs": "mean QS",
     "position": "Position"

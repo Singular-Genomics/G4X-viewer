@@ -197,3 +197,22 @@ enqueueSnackbar(t('info.processing'), { variant: 'info' });
 **Types**: Create `.types.ts` files for complex types  
 **Errors**: Use notistack for user notifications  
 **Strings**: Use translation keys, never hardcode text
+
+## Direct-Seq tiles
+
+Direct-Seq requires `layer_config`, `probe_order` and `metadata` in `direct_seq/.zattrs`.
+Each tile's `probe` array holds unsigned 16-bit indices into `probe_order`.
+Index zero represents `UNDETERMINED`.
+Use the resolved probe name as the key for colors, filters and `metadata`.
+The target shown on hover comes from `metadata[probe].gene_name`.
+Several probes can share a gene. The display order in `metadata_order` can
+change independently of the indices.
+
+The observed sequence comes from the tile's fixed-width ASCII `sequence` array.
+The manifest sequence in the filter table describes the probe.
+
+To check a change, open a viewer Zarr folder or URL, enable Direct-Seq, and
+select one probe from a gene with several variants. Apply the filter, zoom in,
+and confirm that hovering a point shows the selected probe, its target, the
+observed sequence and mean QS. Clear the filter and check that the other
+variants return. Verify that the transcript layer can be toggled independently.

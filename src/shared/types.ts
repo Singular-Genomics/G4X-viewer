@@ -39,6 +39,7 @@ export type PointData = {
   geneName: string;
   cellId: string;
   // Direct-Seq only
+  target?: string;
   sequence?: string;
   meanQs?: number;
 };

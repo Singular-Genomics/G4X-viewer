@@ -18,13 +18,13 @@ export function TooltipTranscriptConent({
     { label: t('transcript.cellId'), value: data.cellId }
   ];
 
-  // Direct-Seq keeps the target in geneName
   const tooltipConfig = isDirectSeq
     ? {
         title: t('tooltip.objectDirectSeq'),
         items: [
           ...sharedItems,
-          { label: t('transcript.targetName'), value: data.geneName },
+          { label: t('transcript.targetName'), value: data.target ?? '-' },
+          { label: t('transcript.probe'), value: data.geneName },
           { label: t('transcript.sequence'), value: data.sequence ?? '-' },
           { label: t('transcript.meanQs'), value: data.meanQs?.toFixed(1) ?? '-' }
         ]
