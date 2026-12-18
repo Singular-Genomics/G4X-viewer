@@ -85,14 +85,8 @@ const reportTranscriptTilesLoading = (source: string, isLoading: boolean) => {
 };
 
 export const useTranscriptLayer = () => {
-  const [layerConfig, colorMapConfig, zarrUrl, hasTranscriptsData, zarrStoreFactory] = useZarrDataStore(
-    useShallow((store) => [
-      store.layerConfig,
-      store.colorMapConfig,
-      store.zarrUrl,
-      store.hasTranscriptsData,
-      store.zarrStoreFactory
-    ])
+  const [layerConfig, colorMapConfig, zarrDataSet, hasTranscriptsData] = useZarrDataStore(
+    useShallow((store) => [store.layerConfig, store.colorMapConfig, store.zarrDataSet, store.hasTranscriptsData])
   );
 
   const [
@@ -119,16 +113,15 @@ export const useTranscriptLayer = () => {
     ])
   );
 
-  if (!isTranscriptLayerOn || (!hasTranscriptsData && !zarrStoreFactory)) {
+  if (!isTranscriptLayerOn || !hasTranscriptsData || !zarrDataSet) {
     return undefined;
   }
 
   const metadataLayer = new TranscriptLayer({
     id: `${getVivId(DETAIL_VIEW_ID)}-transcript-layer`,
-    zarrUrl,
-    zarrStoreFactory,
+    zarrDataSet,
     config: layerConfig,
-    visible: !!hasTranscriptsData || !!zarrStoreFactory,
+    visible: true,
     geneFilters: isGeneNameFilterActive ? geneNameFilters : 'all',
     pointSize,
     showTilesBoundries,
@@ -150,9 +143,7 @@ export const useTranscriptLayer = () => {
 };
 
 export const useDirectSeqLayer = () => {
-  const [directSeq, zarrUrl, zarrStoreFactory] = useZarrDataStore(
-    useShallow((store) => [store.directSeq, store.zarrUrl, store.zarrStoreFactory])
-  );
+  const [directSeq, zarrDataSet] = useZarrDataStore(useShallow((store) => [store.directSeq, store.zarrDataSet]));
 
   const [
     isDirectSeqLayerOn,
@@ -181,15 +172,14 @@ export const useDirectSeqLayer = () => {
   );
 
   // Config and colors load on demand
-  if (!isDirectSeqLayerOn || !directSeq.hasData || !directSeq.configLoaded) {
+  if (!isDirectSeqLayerOn || !directSeq.hasData || !directSeq.configLoaded || !zarrDataSet) {
     return undefined;
   }
 
   return new TranscriptLayer({
     id: `${getVivId(DETAIL_VIEW_ID)}-direct-seq-layer`,
     source: 'directSeq',
-    zarrUrl,
-    zarrStoreFactory,
+    zarrDataSet,
     config: directSeq.layerConfig,
     visible: true,
     geneFilters: isTargetFilterActive ? targetFilters : 'all',

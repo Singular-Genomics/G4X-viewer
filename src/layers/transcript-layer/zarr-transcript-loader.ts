@@ -1,20 +1,14 @@
-import { ZarrDataSet } from '../../utils/ZarrDataSet';
-import type { ZarritaStoreFactory, ZarrTranscriptSource } from '../../utils/ZarrDataSet.types';
+import type { ZarrDataSet } from '../../utils/ZarrDataSet';
+import type { ZarrTranscriptSource } from '../../utils/ZarrDataSet.types';
 
 export class ZarrTranscriptLoader {
-  private zarrDataSet: ZarrDataSet;
-  private source: ZarrTranscriptSource;
-
+  // Reuse the dataset that loaded the layer config and probe dictionary.
   constructor(
-    zarrUrl: string | undefined,
-    storeFactory?: ZarritaStoreFactory,
-    source: ZarrTranscriptSource = 'transcripts'
-  ) {
-    this.zarrDataSet = new ZarrDataSet(zarrUrl ?? '', storeFactory);
-    this.source = source;
-  }
+    private zarrDataSet: ZarrDataSet,
+    private source: ZarrTranscriptSource = 'transcripts'
+  ) {}
 
-  async loadTileData(z: number, x: number, y: number): Promise<any> {
+  async loadTileData(z: number, x: number, y: number) {
     return await this.zarrDataSet.getTranscriptTileData({ z, y, x }, this.source);
   }
 }

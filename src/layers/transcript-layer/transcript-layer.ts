@@ -6,7 +6,6 @@ import { TileLayer } from '@deck.gl/geo-layers';
 import { partition } from 'lodash';
 import { LAYER_ZOOM_OFFSET } from '../../shared/constants';
 import { ZarrTranscriptLoader } from './zarr-transcript-loader';
-import { GeneNameFilterType } from '../../stores/TranscriptLayerStore';
 
 class SingleTileLayer extends CompositeLayer<SingleTileLayerProps> {
   renderLayers() {
@@ -92,7 +91,7 @@ SingleTileLayer.layerName = 'SingleTileLayer';
 class TranscriptLayer extends CompositeLayer<TranscriptLayerProps> {
   parsedColorMap: Record<string, number[]>;
   parsedTransparentColorMap: Record<string, number[]>;
-  zarrLoader: ZarrTranscriptLoader | null;
+  zarrLoader: ZarrTranscriptLoader;
   tileLoadCounter: number;
 
   constructor(props: TranscriptLayerProps) {
@@ -102,10 +101,7 @@ class TranscriptLayer extends CompositeLayer<TranscriptLayerProps> {
     this.parsedTransparentColorMap = Object.fromEntries(
       props.colormap.map((entry) => [entry.gene_name, [...entry.color.slice(0, 3), 0]])
     );
-    this.zarrLoader =
-      props.zarrUrl || props.zarrStoreFactory
-        ? new ZarrTranscriptLoader(props.zarrUrl ?? undefined, props.zarrStoreFactory, props.source)
-        : null;
+    this.zarrLoader = new ZarrTranscriptLoader(props.zarrDataSet, props.source);
     this.tileLoadCounter = 0;
   }
 
@@ -120,18 +116,8 @@ class TranscriptLayer extends CompositeLayer<TranscriptLayerProps> {
   }
 
   async loadMetadata(zoom: number, tileX: number, tileY: number) {
-    // If Zarr loader is available, use it
-    if (this.zarrLoader) {
-      const zarrData = await this.zarrLoader.loadTileData(zoom, tileX, tileY);
-      if (zarrData) {
-        return zarrData;
-      }
-      return { pointsData: [], numberOfPoints: 0 };
-    }
-
-    // Legacy path - kept for ROI detection.
-    // TODO: remove when ROI transcript detection is migrated to Zarr
-    return { pointsData: [], numberOfPoints: 0 };
+    const tile = await this.zarrLoader.loadTileData(zoom, tileX, tileY);
+    return tile ?? { pointsData: [], numberOfPoints: 0 };
   }
 
   getPickingInfo({ info }: { info: PickingInfo }) {
@@ -143,18 +129,12 @@ class TranscriptLayer extends CompositeLayer<TranscriptLayerProps> {
       if (index || bbox) {
         this.updateLoadingState(1);
         try {
-          const metadata = (await this.loadMetadata(index.z, index.x, index.y)) as any;
-
-          let pointsData = [];
-          let outlierPointsData = [];
-
-          if (this.props.geneFilters === 'all') {
-            pointsData = metadata.pointsData;
-          } else if (typeof this.props.geneFilters !== 'string') {
-            [pointsData, outlierPointsData] = partition(metadata.pointsData, (data) =>
-              (this.props.geneFilters as GeneNameFilterType).has(data.geneName)
-            );
-          }
+          const { pointsData } = await this.loadMetadata(index.z, index.x, index.y);
+          const { geneFilters } = this.props;
+          const [points, outlierPoints] =
+            geneFilters === 'all'
+              ? [pointsData, []]
+              : partition(pointsData, (point) => geneFilters.has(point.geneName));
 
           return [
             {
@@ -174,8 +154,8 @@ class TranscriptLayer extends CompositeLayer<TranscriptLayerProps> {
                 bbox.bottom,
                 0
               ],
-              points: pointsData,
-              outlierPoints: outlierPointsData,
+              points,
+              outlierPoints,
               tileData: {
                 width: bbox.right - bbox.left,
                 height: bbox.bottom - bbox.top
@@ -208,8 +188,7 @@ class TranscriptLayer extends CompositeLayer<TranscriptLayerProps> {
       getTileData,
       updateTriggers: {
         getTileData: [
-          this.props.zarrUrl,
-          this.props.zarrStoreFactory,
+          this.props.zarrDataSet,
           this.props.visible,
           this.props.geneFilters,
           this.props.showDiscardedPoints,
