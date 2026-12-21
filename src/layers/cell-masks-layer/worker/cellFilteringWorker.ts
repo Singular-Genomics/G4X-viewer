@@ -27,7 +27,11 @@ const filterCells = (
     }
 
     // Apply cytometry filter
-    if (cytometryFilter?.range && cytometryFilter.proteins.xAxisIndex > 0 && cytometryFilter.proteins.yAxisIndex > 0) {
+    if (
+      cytometryFilter?.range &&
+      cytometryFilter.proteins.xAxisIndex >= 0 &&
+      cytometryFilter.proteins.yAxisIndex >= 0
+    ) {
       filteredCellsData = filteredCellsData.filter(
         (cell) =>
           cell.proteinValues[cytometryFilter.proteins.xAxisIndex] <= cytometryFilter.range!.xEnd &&

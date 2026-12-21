@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import pkg from "./package.json";
@@ -13,5 +14,10 @@ export default defineConfig({
   },
   worker: {
     format: "es",
+  },
+  test: {
+    include: ["src/**/*.test.{ts,tsx}"],
+    setupFiles: ["src/testing/vitest.setup.ts"],
+    unstubGlobals: true,
   },
 });

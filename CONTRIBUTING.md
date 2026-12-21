@@ -108,12 +108,27 @@ Example: `feat: add new visualization option for OME-TIFF files`
 
 ## Testing
 
-Currently, G4X Viewer relies on manual testing. Please ensure your changes don't break existing functionality:
+Two suites run in CI on every pull request:
 
-- Thoroughly test your changes in different scenarios and browsers.
-- Document your testing process in the PR description.
-- Consider edge cases and potential interactions with other features.
-- In the future, we may introduce automated testing.
+- **Vitest** (`pnpm test`, `pnpm test:watch`) covers data logic in Node: reading Zarr datasets, share-link settings, ROI geometry and stores. Put `*.test.ts` files next to the code they cover and reset any Zustand store you change.
+- **Playwright** (`pnpm test:e2e`) covers what needs a real browser: WebGL rendering, picking, workers, ROI export and dataset loading. It tests the production build in headless Chromium.
+
+```bash
+pnpm exec playwright install --only-shell chromium   # once, and after Playwright upgrades
+pnpm build
+pnpm test:e2e
+```
+
+Playwright starts Vite preview on `127.0.0.1:4173`, so rebuild after changing application code. Rerun one scenario with `pnpm test:e2e -g "cytometry"`.
+
+Both suites use one small dataset, `src/testing/sampleZarr.ts`. It matches real G4X output (blosc, float16, fixed-width strings, `[N, 1]` transcript arrays, subsampled pyramid levels) and its header lists every point and cell. Extend it instead of adding new datasets, and keep the header in sync.
+
+- Vitest reads it through the real loaders: over HTTP with a stubbed `fetch`, or as a local folder with `createDirectoryHandle` (`src/testing/directoryHandle.ts`).
+- Playwright serves it through the `sampleUrl` fixture, or as a local folder with `stubFolderPicker`. Shared fixtures and `samplePixel` are in `e2e/fixtures.ts`. Specs are split by area (`loading`, `layers`, `roi`).
+- Assert on what the user gets: a rendered pixel, visible text or the contents of an exported file.
+- Before asserting that something is not drawn, wait for something drawn by the same tile or layer. Otherwise the check can pass before the data has loaded.
+- CI saves traces and screenshots of failed browser tests. Open a trace with `pnpm exec playwright show-trace <path-to-trace.zip>`.
+- Note any manual checks in the PR, especially for large datasets, hardware acceleration and other browsers.
 
 ## Documentation
 
