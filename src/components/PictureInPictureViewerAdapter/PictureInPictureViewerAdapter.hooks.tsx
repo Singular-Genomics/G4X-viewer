@@ -174,7 +174,8 @@ export const useCellSegmentationLayer = () => {
     const fv = new Uint8Array(n);
 
     const allowed = isCellNameFilterOn && cellNameFilters.size > 0 ? cellNameFilters : null;
-    const cytoActive = !!ranges && proteinIndices.xAxisIndex > 0 && proteinIndices.yAxisIndex > 0;
+    // -1 means no protein selected; 0 is the first protein
+    const cytoActive = !!ranges && proteinIndices.xAxisIndex >= 0 && proteinIndices.yAxisIndex >= 0;
     const umapActive = !!umapRange;
 
     for (let i = 0; i < n; i++) {
