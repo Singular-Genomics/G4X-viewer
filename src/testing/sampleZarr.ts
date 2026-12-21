@@ -1,21 +1,15 @@
 import { setFloat16 } from '@petamoriken/float16';
 import { registry } from 'zarrita';
 
-// Small G4X dataset shared by Vitest and Playwright. Dtypes, blosc compression, [N, 1] transcript arrays,
-// multi-chunk string arrays and subsampled pyramid levels match real G4X output.
-//
-// Image (256x256 px, 2 channels): channel 0 fills the left half, channel 1 the right half.
-// Transcripts: layers = 1, so p0 is a 2x2 grid of 128 px tiles and p1 is one 256 px tile.
-//   (100,100) HLA-DRB1 cell 0    p0 tile x0 y0
-//   (112,128) CD8A     cell 101  p0 tile x0 y1, p1
-//   (143,144) HLA-DRB1 cell 102  p0 tile x1 y1
-//   (150,150) CD8A     cell 102  p0 tile x1 y1
-//   (218,200) CD8A     cell 0    p0 tile x1 y1, p1
-//   p1 keeps a subsample, like real levels above p0 (~25% of the level below).
-//   p0 tile x1 y0 is missing, like empty tiles in sparse datasets.
-// Cells (segmentation "Cells" in folder "masks"):
-//   101: 20x20 square centered at (112,128), clusters default=0 type=2, CD3=12 CD20=0.5, CD8A x1
-//   102: 20x20 square centered at (143,144), clusters default=0 type=1, CD3=34 CD20=1.25, CD8A x1 + HLA-DRB1 x1
+// Synthetic G4X dataset with real dtypes and codecs, shared by Vitest and Playwright.
+// Image 256x256: channel 0 left half, channel 1 right half.
+// Transcripts (p0: 2x2 tiles of 128 px, tile x1 y0 missing; p1: subsample):
+//   (100,100) HLA-DRB1 cell 0    p0
+//   (112,128) CD8A     cell 101  p0, p1
+//   (143,144) HLA-DRB1 cell 102  p0
+//   (150,150) CD8A     cell 102  p0
+//   (218,200) CD8A     cell 0    p0, p1
+// Cells: 101 at (112,128) type=2 CD3=12 CD20=0.5; 102 at (143,144) type=1 CD3=34 CD20=1.25
 
 type Dtype = '<u2' | '<u4' | '<i4' | '<f2' | '<f8' | `<U${number}`;
 type ArraySpec = { shape: number[]; dtype: Dtype; values: number[] | string[]; chunkRows?: number };
@@ -63,7 +57,6 @@ const metadata: Record<string, object> = {
     cluster_labels_order: ['default', 'type'],
     cluster_labels: {
       default: { index: 0, clusterID_order: ['0'], clusterID_colors: { '0': [255, 255, 255] } },
-      // '3' has no color, the viewer falls back to grey
       type: { index: 1, clusterID_order: ['2', '1', '3'], clusterID_colors: { '2': [0, 0, 255], '1': [255, 255, 0] } }
     }
   }
@@ -84,7 +77,6 @@ const cellArrays: Record<string, ArraySpec> = {
   total_genes: { shape: [2], dtype: '<u2', values: [1, 2] },
   umap: { shape: [2, 2], dtype: '<f2', values: [1.5, -2, 3, 4.25] },
   gene_names: { shape: [2], dtype: '<U9', values: GENES },
-  // CSR matrix: cell 101 -> CD8A x1, cell 102 -> CD8A x1, HLA-DRB1 x1
   gene_counts: { shape: [3], dtype: '<u2', values: [1, 1, 1] },
   gene_indices: { shape: [3], dtype: '<i4', values: [0, 0, 1] },
   gene_indptr: { shape: [3], dtype: '<i4', values: [0, 1, 3] }
@@ -94,7 +86,6 @@ function transcriptTile(points: Transcript[]): Record<string, ArraySpec> {
   const rows = points.length;
   return {
     cell_id: { shape: [rows, 1], dtype: '<i4', values: points.map((p) => p.cellId) },
-    // Real writers split gene names into several chunks
     gene_name: { shape: [rows, 1], dtype: '<U8', values: points.map((p) => p.gene), chunkRows: Math.ceil(rows / 2) },
     position: { shape: [rows, 2], dtype: '<i4', values: points.flatMap((p) => [p.x, p.y]) }
   };
@@ -102,7 +93,6 @@ function transcriptTile(points: Transcript[]): Record<string, ArraySpec> {
 
 function encode(dtype: Dtype, values: Array<number | string>): Uint8Array {
   if (dtype.startsWith('<U')) {
-    // Fixed-width UTF-32, zero padded
     const width = Number(dtype.slice(2));
     const codes = new Uint32Array(values.length * width);
     values.forEach((value, i) => {
@@ -125,7 +115,6 @@ function encode(dtype: Dtype, values: Array<number | string>): Uint8Array {
   return new Uint8Array(view.buffer);
 }
 
-/** Builds the dataset as a map of Zarr keys (e.g. `cells/masks/area/0`) to file contents. */
 export async function createSampleZarr(): Promise<Map<string, Uint8Array>> {
   const Blosc = (await registry.get('blosc')!()) as unknown as {
     fromConfig(config: typeof BLOSC): { encode(data: Uint8Array): Promise<Uint8Array> };
@@ -152,7 +141,6 @@ export async function createSampleZarr(): Promise<Map<string, Uint8Array>> {
       })
     );
     for (let start = 0, i = 0; start < shape[0]; start += chunkRows, i++) {
-      // Edge chunks are padded to the full chunk size
       const chunk: Array<number | string> = values.slice(start * rowSize, (start + chunkRows) * rowSize);
       while (chunk.length < chunkRows * rowSize) chunk.push(isString ? '' : 0);
       const key = [i, ...shape.slice(1).map(() => 0)].join('.');

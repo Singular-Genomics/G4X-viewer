@@ -7,7 +7,6 @@ afterEach(() => {
 
 describe('cluster name filters', () => {
   it('keeps filters separate per cluster label and clears them for a new dataset', () => {
-    // Cluster IDs differ between labels, so a filter must never carry over to another label
     cells.getState().setSelectedClusterLabelKey('type');
     cells.getState().setCellNameFilter(new Set(['B']));
     cells.getState().toggleCellNameFilter();

@@ -13,8 +13,6 @@ export const test = base.extend<{ sampleUrl: string }>({
     await provide(page);
   },
 
-  // Serves the shared sample dataset (src/testing/sampleZarr.ts) over HTTP,
-  // so the viewer reads it with its normal loaders, workers and WebGL layers.
   sampleUrl: async ({ page, baseURL }, provide) => {
     const url = new URL('/sample.zarr', baseURL);
     const files = await sample;
@@ -32,7 +30,7 @@ export const test = base.extend<{ sampleUrl: string }>({
   }
 });
 
-/** RGB of the canvas pixel at an offset (in CSS px) from the canvas center. At zoom 1, one image pixel is 2 px. */
+/** RGB at an offset from the canvas center, in CSS px. */
 export async function samplePixel(page: Page, dx = 0, dy = 0) {
   return page.locator('canvas').evaluate(
     (canvas: HTMLCanvasElement, [x, y]) => {
@@ -44,10 +42,7 @@ export async function samplePixel(page: Page, dx = 0, dy = 0) {
   );
 }
 
-/**
- * Writes the sample dataset to the origin private file system and makes the folder picker return it.
- * The viewer then reads real FileSystemDirectoryHandles, as with a folder the user picked.
- */
+/** Serves the sample dataset as a local folder (OPFS). */
 export async function stubFolderPicker(page: Page) {
   const entries = [...(await sample)].map(([path, data]) => [path, Buffer.from(data).toString('base64')]);
   await page.evaluate(async (files) => {

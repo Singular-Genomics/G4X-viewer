@@ -3,7 +3,6 @@ import type { Page } from '@playwright/test';
 import { expect, samplePixel, test } from './fixtures';
 
 async function drawROI(page: Page) {
-  // Wait for deck.gl picking to be ready before starting the drawing interaction.
   const canvas = page.locator('canvas');
   await canvas.hover();
   await expect(page.getByText('101', { exact: true })).toBeVisible();
@@ -12,8 +11,7 @@ async function drawROI(page: Page) {
   await expect(page.getByRole('button', { name: 'Draw ROI (D)' })).toBeVisible();
 
   const { width, height } = await canvas.evaluate((el) => ({ width: el.clientWidth, height: el.clientHeight }));
-  // Camera at (112,128), zoom 1: the ROI spans x 82-147 and y 93-163, across all four p0 transcript tiles.
-  // The right edge cuts cell 102 but includes its centroid (143,144).
+  // ROI x 82-147, y 93-163
   for (const [dx, dy] of [
     [-60, -70],
     [70, -70],
@@ -41,7 +39,7 @@ test('picks a transcript, draws an ROI and exports only the enclosed points', as
   await expect.poll(() => samplePixel(page)).toEqual([0, 0, 255]);
   await drawROI(page);
   const data = await exportROI(page, 'Transcripts');
-  // (150,150) belongs to cell 102 but lies right of the ROI edge
+  // (150,150) is outside the ROI
   expect(data.ROI_1.transcripts).toEqual([
     { geneName: 'HLA-DRB1', position: [100, 100], cellId: '0' },
     { geneName: 'CD8A', position: [112, 128], cellId: '101' },
@@ -57,7 +55,6 @@ test('recalculates an existing ROI by centroid when segmentation is enabled', as
   await expect(page.getByRole('button', { name: 'Export ROIs' })).toBeEnabled();
   await page.getByRole('button', { name: 'Segmentation Layer Settings' }).getByRole('checkbox').check();
   const data = await exportROI(page, 'Segmentation');
-  // Whole-cell counts, including the CD8A transcript of cell 102 outside the ROI
   expect(data.ROI_1.cells).toMatchObject([
     { cellId: '101', protein: { CD3: 12, CD20: 0.5 }, transcript: { CD8A: 1 } },
     { cellId: '102', protein: { CD3: 34, CD20: 1.25 }, transcript: { CD8A: 1, 'HLA-DRB1': 1 } }

@@ -5,9 +5,7 @@ const baseURL = 'http://127.0.0.1:4173';
 export default defineConfig({
   testDir: './e2e',
   testMatch: '**/*.e2e.ts',
-  // Fail CI if a focused test.only is committed
   forbidOnly: !!process.env.CI,
-  // Annotate failures inline on the PR
   reporter: process.env.CI ? [['github'], ['list']] : 'list',
   workers: 1,
   timeout: 60_000,

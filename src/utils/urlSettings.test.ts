@@ -12,8 +12,7 @@ import {
 } from './urlSettings';
 import type { ClusterLabelEntry } from './ZarrCellsLoader';
 
-// The registry only needs a view ID and the initial drawing mode in Node.
-// Playwright exercises the real Viv and deck.gl modules in Chromium.
+// Viv and editable-layers do not load in Node
 vi.mock('@hms-dbmi/viv', () => ({ DETAIL_VIEW_ID: 'detail' }));
 vi.mock('@deck.gl-community/editable-layers', () => ({ DrawPolygonMode: class {} }));
 
@@ -58,7 +57,6 @@ describe('shared viewer links', () => {
 
     cells.getState().reset();
     applyUrlSettings(params);
-    // The loader resolves seg_ck before applying the deferred filters.
     cells.setState({ availableClusterLabels: labels, selectedClusterLabelKey: 'type', cellColormapConfig: defaults });
     applyCellFilterUrlSettings(params);
     expect(cells.getState()).toMatchObject({

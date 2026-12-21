@@ -1,7 +1,4 @@
-/**
- * In-memory stand-in for the FileSystemDirectoryHandle that `showDirectoryPicker` returns.
- * Implements only the calls the local folder loaders make, so tests can run the real loaders in Node.
- */
+/** In-memory FileSystemDirectoryHandle for the local folder loaders. */
 export function createDirectoryHandle(
   files: Map<string, Uint8Array>,
   name = 'sample.zarr',

@@ -19,7 +19,6 @@ function serveOverHttp() {
   });
 }
 
-// The viewer reads URLs and local folders through different stores and cell loaders
 const sources: Array<[string, () => ZarrDataSet]> = [
   [
     'a URL',
@@ -31,7 +30,6 @@ const sources: Array<[string, () => ZarrDataSet]> = [
   [
     'a local folder',
     () => {
-      // Same wiring as useDirectoryPicker
       const root = createDirectoryHandle(files);
       return new ZarrDataSet('', (subpath) => new LocalFileHandleZarritaStore(root, subpath));
     }

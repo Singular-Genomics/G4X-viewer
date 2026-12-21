@@ -16,7 +16,6 @@ export default defineConfig({
     format: "es",
   },
   test: {
-    // Playwright specs live in e2e/ and run in a real browser
     include: ["src/**/*.test.{ts,tsx}"],
     setupFiles: ["src/testing/vitest.setup.ts"],
     unstubGlobals: true,
