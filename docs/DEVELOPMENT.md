@@ -42,11 +42,16 @@ pnpm dev  # Starts on http://localhost:5173
 - `pnpm lint` - Code linting
 - `pnpm format` - Code formatting
 - `pnpm type-check` - TypeScript validation
+- `pnpm test` - Run unit and integration tests
+- `pnpm test:watch` - Rerun affected tests during development
+- `pnpm test:e2e` - Run Chromium tests against the latest local build. See [test setup](../CONTRIBUTING.md#testing).
 
 ### Before Committing
 
 - [ ] `pnpm lint` - Fix linting issues
 - [ ] `pnpm type-check` - Resolve TypeScript errors
+- [ ] `pnpm test` - Verify application logic
+- [ ] `pnpm build && pnpm test:e2e` - Verify viewer interactions
 - [ ] Test functionality manually
 - [ ] Check console for errors
 
